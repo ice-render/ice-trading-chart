@@ -55,16 +55,48 @@ describe('createOrderBook（盘口组件）', () => {
     expect(priceOf(rowsOf('bid')[2])).toBe('41997.00');
   });
 
-  it('中间行给中间价与价差', () => {
+  it('中间行 = 最新价 + 方向箭头 + 参照价（上一笔）；相等时中性、不画箭头', () => {
     book = createOrderBook(host);
+    const mid = () => host.querySelector('.ice-book-mid b') as HTMLElement;
+    const arrow = () => host.querySelector('.ice-book-mid-arrow') as HTMLElement;
+    const prev = () => host.querySelector('.ice-book-mid-prev') as HTMLElement;
+
+    // 第一次 update 还没有参照价：中性、不画箭头、参照价留空
     book.update(makeBook(2, 42000));
-    expect(host.querySelector('.ice-book-mid b')!.textContent).toBe('42000.00');
-    expect(host.querySelector('.ice-book-mid span')!.textContent).toBe('价差 2.00');
-    expect(book.spread()).toBe(2);
+    expect(mid().textContent).toBe('42000.00');
+    expect(mid().style.color).toBe('');
+    expect(arrow().classList.contains('flat')).toBe(true);
+    expect(prev().textContent).toBe('');
     expect(book.mid()).toBe(42000);
+    // 价差仍是公开 API（只是不再占中间行）
+    expect(book.spread()).toBe(2);
+
+    // 涨：用主题涨色、箭头朝上（向下是基准形状，向上靠 .up 旋转）、参照价 = 上一笔
+    book.update(makeBook(2, 42010));
+    expect(mid().textContent).toBe('42010.00');
+    expect(mid().style.color).toBe('rgb(14, 203, 129)');
+    expect(arrow().style.color).toBe('rgb(14, 203, 129)');
+    expect(arrow().classList.contains('up')).toBe(true);
+    expect(arrow().classList.contains('flat')).toBe(false);
+    expect(prev().textContent).toBe('42000.00');
+
+    // 跌：换跌色、箭头翻回朝下
+    book.update(makeBook(2, 42005));
+    expect(mid().style.color).toBe('rgb(246, 70, 93)');
+    expect(arrow().classList.contains('up')).toBe(false);
+    expect(arrow().classList.contains('flat')).toBe(false);
+    expect(prev().textContent).toBe('42010.00');
+
+    // 同一个价位连着来两笔：方向**保持**、参照价不跟着前移
+    // （不这么做的话第二笔会把参照价推成它自己 → 方向恒为中性、箭头永远不出现，实测踩到）
+    book.update(makeBook(2, 42005));
+    expect(arrow().classList.contains('flat')).toBe(false);
+    expect(mid().style.color).toBe('rgb(246, 70, 93)');
+    expect(prev().textContent).toBe('42010.00');
+
   });
 
-  it('深度条按「两侧最大量」归一化', () => {
+  it('深度条 = 本行「合计」÷ 两侧合计最大（与合计列同源，分母两侧共用）', () => {
     book = createOrderBook(host, { levels: 2 });
     book.update({
       asks: [
@@ -73,13 +105,17 @@ describe('createOrderBook（盘口组件）', () => {
       ],
       bids: [{ price: 99, size: 5 }],
     });
-    // 卖盘展示时「最远价在上、最优价贴着中间价」，所以下标 0 是 102（量 5），下标 1 是 101（量 10）
+    // 卖盘展示时「最远价在上、最优价贴着中间价」：下标 0 是 102、下标 1 是 101。
+    // 合计从最优价（101，量 10）往外累加 → 101 是 10、102 是 15。
+    // 分母 = **两侧**合计的最大值 = max(15, 5) = 15（真实盘口实测就是这个口径：
+    // 薄的那一侧整侧都短，那正是「一眼看出买卖失衡」的信息）。
     const askTop = rowsOf('ask')[0].querySelector('.ice-book-depth') as HTMLElement;
     const askBottom = rowsOf('ask')[1].querySelector('.ice-book-depth') as HTMLElement;
     const bidTop = rowsOf('bid')[0].querySelector('.ice-book-depth') as HTMLElement;
-    expect(askTop.style.width).toBe('50%');
-    expect(askBottom.style.width).toBe('100%');
-    expect(bidTop.style.width).toBe('50%');
+    expect(askTop.style.width).toBe('100%');
+    expect(askBottom.style.width).toBe('67%');
+    // 买盘只有一档、且比卖盘薄：5/15 ≈ 33% —— 不被抬成满格
+    expect(bidTop.style.width).toBe('33%');
   });
 
   it('showDepth: false 时不画深度条', () => {

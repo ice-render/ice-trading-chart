@@ -48,9 +48,9 @@
         background: var(--panel); border-bottom: 1px solid var(--line); overflow: hidden;
         font: 12px/1 var(--mono); white-space: nowrap; flex: 0 0 auto;
       }
-      .ticker-strip .tk { color: var(--muted); }
-      .ticker-strip .tk b { color: inherit; font-weight: 500; }
-      .ticker-strip .tk i { font-style: normal; color: var(--dim); }
+      /* 交易对中性色、百分比上色（涨跌色跟主题翻）—— 与盘面一致 */
+      .ticker-strip .tk { color: var(--text); }
+      .ticker-strip .tk b { font-weight: 500; }
 
       .symbol-bar {
         display: flex; align-items: center; gap: 18px; padding: 6px 12px 8px;
@@ -68,8 +68,22 @@
       .symbol-id .mark { display: flex; flex-direction: column; margin-left: 10px; }
       .symbol-id .mark b { font-size: 22px; font-weight: 600; letter-spacing: 0.2px; }
       .symbol-id .mark span { font-size: 12px; }
-      .stats { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+      /*
+        间距 14px（原 20）：加了「合约持仓量」之后，这一排在 1440 宽度下只剩几像素余量 ——
+        而家族 e2e 正好跑 1440，字体稍有差异（不同浏览器 / 不同语言文案更长）就会换行，
+        外围条一变高图表区跟着变，几何类用例当场飘。收紧间距把这个余量留出来。
+      */
+      .stats { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
       .stat { display: flex; flex-direction: column; gap: 1px; }
+      /* 「更多」展开的次要指标：默认收起；展开状态挂在 .symbol-bar 上（它的兄弟选择器能选到） */
+      .stat.extra { display: none; }
+      .symbol-bar.more-on .stat.extra { display: flex; }
+      .symbol-bar .more {
+        background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 2px;
+        font: 14px/1 var(--font); transition: transform 0.15s linear;
+      }
+      .symbol-bar .more:hover { color: var(--text); }
+      .symbol-bar.more-on .more { transform: rotate(90deg); color: var(--text); }
       .stat span { color: var(--muted); font-size: 11px; white-space: nowrap; }
       /*
         ⚠️ 数值的**宽度必须稳定**：24h 成交额 29.17B → 9.87B 这种位数变化会让这一条重新换行，
@@ -164,12 +178,31 @@
       .mini-bar button:hover { background: var(--panel-2); color: var(--text); }
       .mini-bar button.on { color: var(--accent); border-color: var(--line); }
       .readout { margin-left: auto; color: var(--muted); font: 11px/1.4 var(--mono); }
+      /* 图表右上角的视图切换：与 .tabs 同一套观感，但字号小一档（它是次级入口） */
+      .view-switch { display: flex; align-items: center; gap: 12px; margin-left: 12px; flex: 0 0 auto; }
+      .view-switch button {
+        background: none; border: 0; color: var(--muted); font-size: 12px; cursor: pointer;
+        padding: 2px 0 4px; border-bottom: 2px solid transparent;
+      }
+      .view-switch button:hover { color: var(--text); }
+      .view-switch button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+      /*
+        占带那一行 = 库的工具条 + 视图切换（盘面把切换放在这一行的右端）。
+        库组件自带 `border-bottom`，这里把那根线挪到外层的行上 —— 不然它只画在工具条那一段。
+      */
+      .chart-band { display: flex; align-items: center; border-bottom: 1px solid var(--line-soft); }
+      .chart-band .ice-toolbar { flex: 1 1 auto; border-bottom: 0; }
+      .chart-band .view-switch { margin-left: auto; margin-right: 8px; }
 
       /* ---------------- 图表本体 ---------------- */
       .chart-body { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; }
       .draw-bar {
         width: 38px; flex: 0 0 38px; display: flex; flex-direction: column; align-items: center;
         gap: 2px; padding: 6px 0; border-right: 1px solid var(--line-soft);
+        /* 它靠负外边距压住绘图区左侧那段留白（见 syncChromeBox），于是会与 pane 栈顶部的
+           库工具条在同一块像素上重叠 —— 必须提到上层，否则画线图标点不到（e2e 抓到过）。
+           那段留白本来就是空的，压上去没有视觉损失。 */
+        position: relative; z-index: 3;
       }
       .draw-bar .spacer { flex: 1; }
       .draw-tool {
@@ -230,6 +263,13 @@
       .tag.price { background: var(--muted); color: var(--bg); }
       .tag.last { color: #fff; }
       .tag.time { background: var(--muted); color: var(--bg); transform: translateX(-50%); }
+      /* 可见窗口的最高 / 最低价标记：一条短横线 + 价格，整组贴着那一根的左缘 */
+      .extreme {
+        position: absolute; display: flex; align-items: center; gap: 4px;
+        transform: translateY(-50%); pointer-events: none; font: 11px/1 var(--mono);
+      }
+      .extreme i { display: block; width: 22px; height: 1px; background: var(--muted); opacity: 0.55; }
+      .extreme b { font-weight: 400; color: var(--muted); }
 
       /* 盘口 / 最新成交 */
       .book-col { gap: 0; }
@@ -238,6 +278,16 @@
         最新成交固定占下面三分之一并给一个最小高度 —— 否则盘口按自身高度一排，成交只剩表头（实测）。
       */
       .book-col #order-book { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+      /*
+        盘口**买卖对称**：两侧各占一半高度，装不下的档从**远离中间价**的那一端裁掉。
+
+        为什么必须裁远端：组件按「上远下近」渲染卖盘（最优价贴着中间行），所以直接让容器
+        把底部裁掉会把**最优价**切走。给两侧各自 overflow + 对齐方向之后，裁掉的永远是远档。
+        （对称本身是照着真实盘口改的：之前是十档卖盘先排满、买盘只剩 3 档，看着像坏了。）
+      */
+      .book-col #order-book .ice-book-side { overflow: hidden; display: flex; flex-direction: column; }
+      .book-col #order-book .ice-book-side[data-side='ask'] { justify-content: flex-end; }
+      .book-col #order-book .ice-book-side[data-side='bid'] { justify-content: flex-start; }
       .trades-wrap {
         flex: 0 0 34%; min-height: 128px; display: flex; flex-direction: column;
         border-top: 1px solid var(--line);
@@ -250,14 +300,25 @@
       .trades-head button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
       /* 盘口面板头的小工具：三态视图 + 聚合精度（与下面「最新成交」那两个页签同一套观感） */
       .book-tools { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; }
+      /*
+        三态视图是**图标按钮**：16×16，未选中 `opacity: .5`、选中或悬停为 1 —— 只有明暗，
+        没有下划线与背景块。色块吃 `--up` / `--down`（由 `syncSchemeColors()` 保证跟随
+        「涨红跌绿」），右边四道杠吃 `currentColor`。
+      */
       .book-tools button {
-        background: none; border: 0; color: var(--muted); font: inherit; font-size: 10px; cursor: pointer;
-        padding: 1px 0 2px; border-bottom: 1px solid transparent;
+        background: none; border: 0; color: var(--muted); cursor: pointer;
+        width: 16px; height: 16px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+        opacity: 0.5; transition: opacity 0.12s linear;
       }
-      .book-tools button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+      .book-tools button:hover, .book-tools button.on { opacity: 1; }
+      .book-tools button svg { width: 16px; height: 16px; display: block; }
+      .book-tools button svg .bar { fill: currentColor; }
+      .book-tools button svg .blk-up { fill: var(--up); }
+      .book-tools button svg .blk-down { fill: var(--down); }
       .book-tools select {
+        /* 档位是**纯文本 + 原生箭头**（盘面那一条就是这样）：套边框反而像个表单控件 */
         background: transparent; color: var(--muted); font: inherit; font-size: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 3px; padding: 0 2px;
+        border: 0; padding: 0; cursor: pointer;
       }
       .trades { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 10px 6px; }
       .trades table { width: 100%; border-collapse: collapse; }
@@ -358,7 +419,10 @@
         padding: 2px 0 5px; border-bottom: 2px solid transparent;
       }
       .bottom-tabs button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+      /* 计数走**括号**（盘面口径 `仓位(0)`，不是 `仓位 0`）；两侧空格由 CSS 补，标记里不写 */
       .bottom-tabs .count { color: var(--muted); font-size: 12px; }
+      .bottom-tabs .count::before { content: '('; }
+      .bottom-tabs .count::after { content: ')'; }
       .bottom-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
       .bottom-body .pane { display: none; height: 100%; }
       .bottom-body .pane.on { display: block; }
@@ -409,6 +473,16 @@
         <div class="stat"><span data-i18n="top.low">24h 最低价</span><b id="t-low">-</b></div>
         <div class="stat"><span data-i18n="top.volume">24h 成交量 (SYN)</span><b id="t-vol">-</b></div>
         <div class="stat"><span data-i18n="top.amount">24h 成交额 (USDT)</span><b id="t-amount">-</b></div>
+        <div class="stat"><span data-i18n="top.oi">合约持仓量 (USDT)</span><b id="t-oi">-</b></div>
+        <!--
+          「更多」：把**次要指标**折起来（盘面也是把这两档藏在箭头后面）。
+          这两档演示页可以自己算：24h 振幅 =（最高 − 最低）÷ 最低；持仓量（币本位）= 持仓额 ÷ 价格。
+        -->
+        <button type="button" class="more" id="t-more" data-i18n-title="top.more" aria-expanded="false">
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+        <div class="stat extra"><span data-i18n="top.amp">24h 振幅</span><b id="t-amp">-</b></div>
+        <div class="stat extra"><span data-i18n="top.oiCoin">合约持仓量 (SYN)</span><b id="t-oi-coin">-</b></div>
       </div>
       <div class="tools">
         <button class="btn" id="btn-toggle" data-i18n="btn.pause">暂停</button>
@@ -423,6 +497,14 @@
         <div class="chart-bar" id="chart-bar">
           <div class="tabs"><button type="button" class="on" data-i18n="chart.tab">图表</button><button type="button" data-i18n="chart.info">信息</button><button type="button" data-i18n="chart.data">数据</button></div>
           <span class="readout" id="readout">-</span>
+          <!--
+            视图切换（盘面在图表右上角也是这么一排）：**基本版** = K 线，**深度图** = 盘口累计深度。
+            切换走 `stack.setPaneVisible` —— 只藏副图、不重建 pane 栈，所以缩放窗口与画线都留着。
+          -->
+          <div class="view-switch" id="view-switch">
+            <button type="button" class="on" data-view="basic" data-i18n="view.basic">基本版</button>
+            <button type="button" data-view="depth" data-i18n="view.depth">深度图</button>
+          </div>
         </div>
         <div class="chart-body">
           <!-- 左侧画线图标条（竖排图标，选中态高亮） -->
@@ -446,14 +528,49 @@
         <div class="panel-head">
           <span data-i18n="book.title">订单簿</span>
           <span class="book-tools">
-            <button type="button" class="on" data-book-view="both" data-i18n="book.both">双向</button>
-            <button type="button" data-book-view="bids" data-i18n="book.bids">仅买</button>
-            <button type="button" data-book-view="asks" data-i18n="book.asks">仅卖</button>
+            <!--
+              三态视图用**图标**：左边色块表示看哪一侧（红=跌=卖盘、绿=涨=买盘），右边四道灰杠
+              表示簿子；「双向」就是上下两块。选中/未选中靠**明暗**（0.5 → 1）区分，文字进
+              `title` / `aria-label` 悬停可见 —— 与左侧画线图标条同一口径。
+              ⚠️ 色块吃 `var(--up)` / `var(--down)`，而这两个变量由 `syncSchemeColors()` 在
+              「涨红跌绿」时覆写，否则图标会停在绿涨红跌。
+              ⚠️ 右边四道杠的**墨迹上下界必须与左边色块一致**（y 从 1 到 15）：早先写成
+              y=2/6/10/14，顶边低 1、底边多出 0.6，整块看着往下坠（用户一眼看出「错位」）。
+              按「4×1.6 + 3 个间距 = 14」重排：y = 1 / 5.13 / 9.27 / 13.4。
+            -->
+            <button type="button" class="on" data-book-view="both" data-i18n-title="book.both">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect class="blk-down" x="1" y="1" width="5" height="6.4" rx="1"></rect>
+                <rect class="blk-up" x="1" y="8.6" width="5" height="6.4" rx="1"></rect>
+                <rect class="bar" x="8" y="1" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="4.87" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="8.73" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="12.6" width="7" height="2.4" rx="1.2"></rect>
+              </svg>
+            </button>
+            <button type="button" data-book-view="bids" data-i18n-title="book.bids">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect class="blk-up" x="1" y="1" width="5" height="14" rx="1"></rect>
+                <rect class="bar" x="8" y="1" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="4.87" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="8.73" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="12.6" width="7" height="2.4" rx="1.2"></rect>
+              </svg>
+            </button>
+            <button type="button" data-book-view="asks" data-i18n-title="book.asks">
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect class="blk-down" x="1" y="1" width="5" height="14" rx="1"></rect>
+                <rect class="bar" x="8" y="1" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="4.87" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="8.73" width="7" height="2.4" rx="1.2"></rect>
+                <rect class="bar" x="8" y="12.6" width="7" height="2.4" rx="1.2"></rect>
+              </svg>
+            </button>
             <select id="b-step" data-i18n-title="book.step">
               <option value="0" data-i18n="book.stepRaw">原始</option>
               <option value="1">1</option>
+              <option value="5">5</option>
               <option value="10">10</option>
-              <option value="100">100</option>
             </select>
           </span>
           <span class="right" id="b-levels">10 档</span>
@@ -536,9 +653,16 @@
       <!-- ④ 底部：持仓 / 当前委托 / 画线记录 -->
       <section class="panel bottom-col">
         <div class="bottom-tabs" id="bottom-tabs">
-          <button type="button" class="on" data-tab="positions"><span data-i18n="tab.positions">持仓</span> <span class="count" id="p-count">0</span></button>
-          <button type="button" data-tab="orders"><span data-i18n="tab.orders">当前委托</span> <span class="count" id="ord-count">0</span></button>
-          <button type="button" data-tab="drawings"><span data-i18n="tab.drawings">画线记录</span> <span class="count" id="d-count">0</span></button>
+          <button type="button" class="on" data-tab="positions"><span data-i18n="tab.positions">仓位</span><span class="count" id="p-count">0</span></button>
+          <button type="button" data-tab="orders"><span data-i18n="tab.orders">当前委托</span><span class="count" id="ord-count">0</span></button>
+          <!-- 页签集合对齐合约盘面：这几个演示页没有数据源，只渲染空表（少一个页签就像缺功能） -->
+          <button type="button" data-tab="history-orders"><span data-i18n="tab.historyOrders">历史委托</span></button>
+          <button type="button" data-tab="history-trades"><span data-i18n="tab.historyTrades">历史成交</span></button>
+          <button type="button" data-tab="transfers"><span data-i18n="tab.transfers">资金流水</span></button>
+          <button type="button" data-tab="position-history"><span data-i18n="tab.positionHistory">仓位历史</span></button>
+          <button type="button" data-tab="bots"><span data-i18n="tab.bots">交易机器人</span></button>
+          <button type="button" data-tab="assets"><span data-i18n="tab.assets">资产</span></button>
+          <button type="button" data-tab="drawings"><span data-i18n="tab.drawings">画线记录</span><span class="count" id="d-count">0</span></button>
         </div>
         <div class="bottom-body" id="bottom-body">
           <div class="pane on" data-pane="positions">
@@ -551,6 +675,46 @@
             <table>
               <thead><tr><th data-i18n="th.time">时间</th><th data-i18n="th.side">方向</th><th data-i18n="th.type">类型</th><th data-i18n="th.price">价格</th><th data-i18n="th.size">数量</th><th data-i18n="th.status">状态</th><th></th></tr></thead>
               <tbody id="orders"></tbody>
+            </table>
+          </div>
+          <!--
+            下面这几块演示页**没有数据源**，只渲染表头 + 一行空态。
+            它们存在的意义是**页签集合与合约盘面一致**（少一个就像缺功能）—— 列名取的是
+            各交易所的通行口径，真接上数据时按这里的列往里填即可。
+          -->
+          <div class="pane" data-pane="history-orders">
+            <table>
+              <thead><tr><th data-i18n="th.time">时间</th><th data-i18n="th.side">方向</th><th data-i18n="th.type">类型</th><th data-i18n="th.price">价格</th><th data-i18n="th.size">数量</th><th data-i18n="th.filled">已成交</th><th data-i18n="th.status">状态</th></tr></thead>
+              <tbody><tr><td class="empty" colspan="7" data-i18n="empty.historyOrders">暂无历史委托</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pane" data-pane="history-trades">
+            <table>
+              <thead><tr><th data-i18n="th.time">时间</th><th data-i18n="th.side">方向</th><th data-i18n="th.price">价格</th><th data-i18n="th.size">数量</th><th data-i18n="th.fee">手续费</th><th data-i18n="th.role">角色</th></tr></thead>
+              <tbody><tr><td class="empty" colspan="6" data-i18n="empty.historyTrades">暂无历史成交</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pane" data-pane="transfers">
+            <table>
+              <thead><tr><th data-i18n="th.time">时间</th><th data-i18n="th.type">类型</th><th data-i18n="th.amount">金额</th><th data-i18n="th.balance">账户余额</th></tr></thead>
+              <tbody><tr><td class="empty" colspan="4" data-i18n="empty.transfers">暂无资金流水</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pane" data-pane="position-history">
+            <table>
+              <thead><tr><th data-i18n="th.time">时间</th><th data-i18n="th.side">方向</th><th data-i18n="th.price">价格</th><th data-i18n="th.size">数量</th><th data-i18n="th.realized">已实现盈亏</th><th data-i18n="th.fee">手续费</th></tr></thead>
+              <tbody><tr><td class="empty" colspan="6" data-i18n="empty.positionHistory">暂无仓位历史</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pane" data-pane="bots">
+            <table>
+              <tbody><tr><td class="empty" colspan="1" data-i18n="empty.bots">暂无交易机器人</td></tr></tbody>
+            </table>
+          </div>
+          <div class="pane" data-pane="assets">
+            <table>
+              <thead><tr><th data-i18n="th.coin">币种</th><th data-i18n="th.wallet">钱包余额</th><th data-i18n="th.available">可用</th><th data-i18n="th.locked">占用</th></tr></thead>
+              <tbody><tr><td class="empty" colspan="4" data-i18n="empty.assets">暂无资产</td></tr></tbody>
             </table>
           </div>
           <div class="pane" data-pane="drawings">
@@ -572,23 +736,25 @@
          * 标签重复会让两根 K 线塌缩到同一个类目上（命中与抬头全乱）。
          */
         static INTERVALS = {
-          '1m': { ms: 60e3, count: 120, group: '分钟', label: '1 分钟' },
-          '3m': { ms: 3 * 60e3, count: 120, group: '分钟', label: '3 分钟' },
-          '5m': { ms: 5 * 60e3, count: 120, group: '分钟', label: '5 分钟' },
-          '15m': { ms: 15 * 60e3, count: 95, group: '分钟', label: '15 分钟' },
-          '30m': { ms: 30 * 60e3, count: 96, group: '分钟', label: '30 分钟' },
-          '1H': { ms: 3600e3, count: 120, group: '小时', label: '1 小时' },
-          '2H': { ms: 2 * 3600e3, count: 90, group: '小时', label: '2 小时' },
-          '4H': { ms: 4 * 3600e3, count: 90, group: '小时', label: '4 小时' },
-          '1D': { ms: 86400e3, count: 90, group: '天', label: '1 天' },
-          '1W': { ms: 7 * 86400e3, count: 78, group: '周', label: '1 周' },
-          '1M': { ms: 30 * 86400e3, count: 60, group: '月', label: '1 月' },
+          // 数字与单位之间**不留空格**：合约盘面写 `15分钟`，不写 `15 分钟`（工具条与下拉同一套名字）
+          '1s': { ms: 1000, count: 300, group: '秒', label: '1秒' },
+          '1m': { ms: 60e3, count: 120, group: '分钟', label: '1分钟' },
+          '3m': { ms: 3 * 60e3, count: 120, group: '分钟', label: '3分钟' },
+          '5m': { ms: 5 * 60e3, count: 120, group: '分钟', label: '5分钟' },
+          '15m': { ms: 15 * 60e3, count: 95, group: '分钟', label: '15分钟' },
+          '30m': { ms: 30 * 60e3, count: 96, group: '分钟', label: '30分钟' },
+          '1H': { ms: 3600e3, count: 120, group: '小时', label: '1小时' },
+          '2H': { ms: 2 * 3600e3, count: 90, group: '小时', label: '2小时' },
+          '4H': { ms: 4 * 3600e3, count: 90, group: '小时', label: '4小时' },
+          '1D': { ms: 86400e3, count: 90, group: '天', label: '1天' },
+          '1W': { ms: 7 * 86400e3, count: 78, group: '周', label: '1周' },
+          '1M': { ms: 30 * 86400e3, count: 60, group: '月', label: '1月' },
         };
         /** 周期下拉里的分组顺序（自定义周期排最后）。 */
-        static INTERVAL_GROUPS = ['分钟', '小时', '天', '周', '月', '自定义'];
+        static INTERVAL_GROUPS = ['秒', '分钟', '小时', '天', '周', '月', '自定义'];
         /** 周期分组名的英文对照（目录里的 key 是中文分组名）。 */
         static GROUP_LABELS = {
-          en: { 分钟: 'Minutes', 小时: 'Hours', 天: 'Days', 周: 'Weeks', 月: 'Months', 自定义: 'Custom' },
+          en: { 秒: 'Seconds', 分钟: 'Minutes', 小时: 'Hours', 天: 'Days', 周: 'Weeks', 月: 'Months', 自定义: 'Custom' },
         };
         /**
          * **页面自己的文案目录**（应用侧的那一半）。
@@ -609,11 +775,17 @@
             'top.low': '24h 最低价',
             'top.volume': '24h 成交量 (SYN)',
             'top.amount': '24h 成交额 (USDT)',
+            'top.oi': '合约持仓量 (USDT)',
+            'top.amp': '24h 振幅',
+            'top.oiCoin': '合约持仓量 (SYN)',
+            'top.more': '更多指标',
             'btn.pause': '暂停',
             'btn.resume': '继续',
             'btn.reset': '重置',
             'btn.latest': '回到最新',
             'chart.tab': '图表',
+            'view.basic': '基本版',
+            'view.depth': '深度图',
             'chart.info': '信息',
             'chart.data': '数据',
             'tool.intervals': '周期',
@@ -621,6 +793,9 @@
             'tool.indicators': '指标',
             'tool.drawing': '画线',
             'tool.display': '显示',
+            // 抬头图例：字段与顺序对齐合约盘面（时间在前、开高低收、涨跌幅、振幅）
+            'legend.change': '涨跌幅',
+            'legend.amplitude': '振幅',
             'book.title': '订单簿',
             'book.both': '双向',
             'book.bids': '仅买',
@@ -653,9 +828,16 @@
             'account.transfer': '划转',
             'account.buy': '买币',
             'account.convert': '兑换',
-            'tab.positions': '持仓',
+            'tab.positions': '仓位',
             'tab.orders': '当前委托',
             'tab.drawings': '画线记录',
+            // 页签集合与合约盘面一致（这些演示页没有数据，只放空表 —— 少一个页签就像缺功能）
+            'tab.historyOrders': '历史委托',
+            'tab.historyTrades': '历史成交',
+            'tab.transfers': '资金流水',
+            'tab.positionHistory': '仓位历史',
+            'tab.bots': '交易机器人',
+            'tab.assets': '资产',
             'th.side': '方向',
             'th.size': '数量',
             'th.entry': '开仓均价',
@@ -668,8 +850,24 @@
             'th.type': '类型',
             'th.price': '价格',
             'th.status': '状态',
-            'empty.positions': '暂无持仓',
+            'th.filled': '已成交',
+            'th.fee': '手续费',
+            'th.role': '角色',
+            'th.amount': '金额',
+            'th.balance': '账户余额',
+            'th.realized': '已实现盈亏',
+            'th.coin': '币种',
+            'th.wallet': '钱包余额',
+            'th.available': '可用',
+            'th.locked': '占用',
+            'empty.positions': '暂无仓位',
             'empty.orders': '暂无委托',
+            'empty.historyOrders': '暂无历史委托',
+            'empty.historyTrades': '暂无历史成交',
+            'empty.transfers': '暂无资金流水',
+            'empty.positionHistory': '暂无仓位历史',
+            'empty.bots': '暂无交易机器人',
+            'empty.assets': '暂无资产',
             'foot.countdown': '下一根',
             'foot.funding': '距资金费率',
             'foot.pushed': '已推送',
@@ -697,11 +895,17 @@
             'top.low': '24h Low',
             'top.volume': '24h Volume (SYN)',
             'top.amount': '24h Turnover (USDT)',
+            'top.oi': 'Open Interest (USDT)',
+            'top.amp': '24h Amplitude',
+            'top.oiCoin': 'Open Interest (SYN)',
+            'top.more': 'More metrics',
             'btn.pause': 'Pause',
             'btn.resume': 'Resume',
             'btn.reset': 'Reset',
             'btn.latest': 'Latest',
             'chart.tab': 'Chart',
+            'view.basic': 'Basic',
+            'view.depth': 'Depth',
             'chart.info': 'Info',
             'chart.data': 'Data',
             'tool.intervals': 'Interval',
@@ -709,6 +913,8 @@
             'tool.indicators': 'Indicators',
             'tool.drawing': 'Drawing',
             'tool.display': 'Display',
+            'legend.change': 'Chg',
+            'legend.amplitude': 'Amp',
             'book.title': 'Order Book',
             'book.both': 'Both',
             'book.bids': 'Bids',
@@ -744,6 +950,12 @@
             'tab.positions': 'Positions',
             'tab.orders': 'Open Orders',
             'tab.drawings': 'Drawings',
+            'tab.historyOrders': 'Order History',
+            'tab.historyTrades': 'Trade History',
+            'tab.transfers': 'Transfers',
+            'tab.positionHistory': 'Position History',
+            'tab.bots': 'Bots',
+            'tab.assets': 'Assets',
             'th.side': 'Side',
             'th.size': 'Size',
             'th.entry': 'Entry',
@@ -756,8 +968,24 @@
             'th.type': 'Type',
             'th.price': 'Price',
             'th.status': 'Status',
+            'th.filled': 'Filled',
+            'th.fee': 'Fee',
+            'th.role': 'Role',
+            'th.amount': 'Amount',
+            'th.balance': 'Balance',
+            'th.realized': 'Realized PnL',
+            'th.coin': 'Coin',
+            'th.wallet': 'Wallet Balance',
+            'th.available': 'Available',
+            'th.locked': 'In Order',
             'empty.positions': 'No positions',
             'empty.orders': 'No open orders',
+            'empty.historyOrders': 'No order history',
+            'empty.historyTrades': 'No trade history',
+            'empty.transfers': 'No transfers',
+            'empty.positionHistory': 'No position history',
+            'empty.bots': 'No bots',
+            'empty.assets': 'No assets',
             'foot.countdown': 'Next bar',
             'foot.funding': 'Funding in',
             'foot.pushed': 'Pushed',
@@ -878,7 +1106,11 @@
         };
 
         /** 默认收藏的周期（顶部工具条上常显的那一排）。 */
-        static DEFAULT_FAVORITES = ['1m', '5m', '15m', '1H', '4H', '1D'];
+        /**
+         * 工具条上常显的那一排周期：与盘面的可见项对齐
+         * （`1秒 · 15分钟 · 1小时 · 4小时 · 1天 · 1周`；其余周期在周期下拉里，可收藏）。
+         */
+        static DEFAULT_FAVORITES = ['1s', '15m', '1H', '4H', '1D', '1W'];
         static PREFS_KEY = 'ice-trading-terminal-prefs';
         static TICK_MS = 600;
         static TICKS_PER_BAR = 3;
@@ -903,10 +1135,25 @@
         static LEVELS = 10;
         /** 盘口的最小变动价位（演示值：1 USDT 一档，价格 4 万上下看着才有位感）。 */
         static BOOK_TICK = 1;
+        /**
+         * 网关**内部**维护的盘口深度（原始档位数），远大于盘口只显示的那十档。
+         *
+         * 为什么必须比 10 深得多：盘口的「聚合精度」是在**原始档位**上做的，聚到 5 / 10 之后
+         * 还要能凑满十档。只喂 10 档原始档位时，聚到 10 就只剩 2 行、聚到 100 只剩 1 行 ——
+         * 那不是聚合，那是把盘口删空（真实交易所的簿子有几千档，所以怎么聚都是满屏）。
+         */
+        static BOOK_DEPTH = 120;
+        /** 数量的最小下单步长（演示值 0.001）：真实挂单量必须是它的整数倍。 */
+        static BOOK_LOT = 0.001;
         static EQUITY = 100000;
 
         static round2(value) {
           return Math.round(value * 100) / 100;
+        }
+
+        /** 数量按最小下单步长取整：避免出现「显示三位小数、第三位恒为 0」这种补位补出来的假精度。 */
+        static round3(value) {
+          return Math.round(value * 1000) / 1000;
         }
 
         static pad2(value) {
@@ -1017,7 +1264,8 @@
         /** 指标参数（「指标」面板里可改）。 */
         macdParams = { fast: 12, slow: 26, signal: 9 };
         rsiPeriod = 14;
-        maPeriods = [7, 25];
+        /** 主图均线周期：盘面默认是 `7 / 25 / 99` 三条（图例里也照着这个顺序显示）。 */
+        maPeriods = [7, 25, 99];
         emaPeriods = [12, 26];
         bollPeriod = 20;
         favorites = TerminalPage.DEFAULT_FAVORITES.slice();
@@ -1030,6 +1278,8 @@
         book = null;
         /** 盘口的聚合精度（0 = 原始档位）；面板头的下拉改它，转手给 `book.setPriceStep`。 */
         bookStep = 0;
+        /** 图表视图：`basic` = K 线（默认），`depth` = 盘口累计深度。 */
+        chartView = 'basic';
         /** 顶部工具条实例（库的 `createChartToolbar`；`?toolbar=none` 时为 null）。 */
         toolbar = null;
         /**
@@ -1079,6 +1329,14 @@
          */
         zoomRightCap = null;
         /**
+         * 触控板横向平移的**余数累加器**（单位：根，带正负）。
+         *
+         * 触控板的 `deltaX` 是连续小量（一次 1~3px），而 `panTimeAxis` 只收整数根：
+         * 直接 `Math.round` 会一直凑不满一根 → 画面纹丝不动；更糟的是 0 会被它当成
+         * 「没给 bars」而退回「一屏 10%」的大跳。所以余数留在这里，攒够一根再平移。
+         */
+        wheelPanAcc = 0;
+        /**
          * 是否**跟盘**：新的 K 出来时把窗口钉在最后 `count` 根上。
          *
          * 为什么必须有这个状态：窗口一旦被锚在「左端某一根」上，那根要被移出数据要等
@@ -1119,10 +1377,7 @@
         tickers = [
           { symbol: 'BTCUSDT', price: 82532.4, pct: 2.73, digits: 1 },
           { symbol: 'ETHUSDT', price: 4201.6, pct: 4.22, digits: 2 },
-          { symbol: 'SOLUSDT', price: 232.14, pct: -1.35, digits: 2 },
           { symbol: 'BNBUSDT', price: 728.9, pct: 3.52, digits: 1 },
-          { symbol: 'XRPUSDT', price: 0.7231, pct: -0.86, digits: 4 },
-          { symbol: 'DOGEUSDT', price: 0.1834, pct: 6.41, digits: 4 },
         ];
         /** 最新成交的环形缓冲（最近 30 笔）。 */
         trades = [];
@@ -1136,6 +1391,8 @@
         /** 价签高度（首次绘制时量一次）。 */
         tagHeight = 0;
         chromeSig = '';
+        /** 极值标记的签名（窗口里的最高/最低 + 绘图区宽度）。 */
+        extremeSig = '';
         readoutSig = '';
 
         constructor() {
@@ -1269,14 +1526,61 @@
             crosshair: { ...TerminalPage.CROSSHAIR, lineColor: TerminalPage.RULER_COLOR },
             grid: TerminalPage.GRID,
             // x 轴标签只在最下面那块副图上显示：上面两块藏掉，省纵向空间也更干净
-            xAxis: { type: 'category', show: false, formatter: (value) => this.displayLabel(value) },
+            // `edgeLabelPadding`（首末 x 标签探出绘图区的那半截）默认 12 —— 它是**左侧那道空档的一半**。
+            // 左边只留够标签探出的量，收到 8。
+            xAxis: { type: 'category', show: false, formatter: (value) => this.displayLabel(value), edgeLabelPadding: 8 },
             // 三块 pane 的左右 margin 必须一致，绘图区才能严格对齐；
-            // 上下 margin 各自收紧（画布上下各 12px 的默认留白在三块 pane 间会白吃 48px）
-            margin: { top: 10, right: 16, bottom: 2, left: 12 },
+            // 上下 margin 各自收紧（画布上下各 12px 的默认留白在三块 pane 间会白吃 48px）；
+            // **左边收到 2**：它与上面那笔标签留白相加，就是「画线工具条 → K 线」之间那道空档
+            margin: { top: 6, right: 16, bottom: 2, left: 2 },
             yAxis: { position: 'right', ...this.visiblePriceRange(), ...this.priceScaleAxis() },
             volume: false,
             series: [this.candleSeries].concat(this.overlaySeries),
           };
+        }
+
+        /**
+         * 深度图的两条面积系列。
+         *
+         * **算法在库里**（`src/depth.ts` 的 `createDepthSeries`）：本页只负责把盘口梯子与主题色
+         * 喂进去 —— 页面里不重复实现业务口径（家族约定：算法在 src，页面只负责显示）。
+         */
+        get depthSeries() {
+          return ICETradingChart.createDepthSeries(this.bookData, {
+            upColor: this.upColor,
+            downColor: this.downColor,
+            messages: this.messages,
+          });
+        }
+
+        /** 深度图那一格的 option：横轴是**价格（数值轴）**、纵轴是累计量。 */
+        get depthOption() {
+          return {
+            legend: { show: false },
+            animation: { enabled: false },
+            tooltip: { show: false },
+            interaction: TerminalPage.INTERACTION,
+            grid: TerminalPage.GRID,
+            xAxis: { type: 'value', name: this.messages.orderBook.price },
+            yAxis: { position: 'right' },
+            series: this.depthSeries,
+          };
+        }
+
+        /**
+         * 把深度图的横轴贴回当前盘口的价格区间。
+         *
+         * 两个地方必须调：① 刚切进深度图时 —— `setPaneOption` 是**保留视图**的，不贴的话横轴还停在
+         * 切换前那套类目域（`26-09-28 02:32` 这种），数值 x 全落在域外 → 画面一片空白（实测踩到）；
+         * ② 盘口每推一次 —— 梯子是跟着现价移动的，不贴合就会越飘越远。
+         */
+        fitDepthDomain() {
+          // ⚠️ 目标必须是**深度那一块**：写 price 那块会把基本版的类目域改成一串数字，
+          // 切回基本版时蜡烛就画不出来了（实测踩到）
+          const chart = this.stack ? this.stack.chartOf('depth') : null;
+          if (!chart) return;
+          const range = ICETradingChart.depthPriceRange(this.depthSeries);
+          if (range) chart.setDomain('x', range, 'api');
         }
 
         /**
@@ -1334,8 +1638,8 @@
             interaction: TerminalPage.INTERACTION,
             crosshair: { ...TerminalPage.CROSSHAIR, lineColor: TerminalPage.RULER_COLOR },
             grid: TerminalPage.GRID,
-            xAxis: { type: 'category', show: false, formatter: (value) => this.displayLabel(value) },
-            margin: { top: 2, right: 16, bottom: 0, left: 12 },
+            xAxis: { type: 'category', show: false, formatter: (value) => this.displayLabel(value), edgeLabelPadding: 8 },
+            margin: { top: 2, right: 16, bottom: 0, left: 2 },
             // 成交量轴**贴着数据**：nice 取整会把上界抬高（实测 3188 → 4200），
             // 白白在柱子上方留出一大块空档。关掉 nice、自己给一个 4% 的余量。
             yAxis: {
@@ -1395,8 +1699,8 @@
               interaction: TerminalPage.INTERACTION,
               crosshair: { ...TerminalPage.CROSSHAIR, lineColor: TerminalPage.RULER_COLOR },
               grid: TerminalPage.GRID,
-              xAxis: { type: 'category', formatter: (value) => this.displayLabel(value) },
-              margin: { top: 2, right: 16, bottom: 0, left: 12 },
+              xAxis: { type: 'category', formatter: (value) => this.displayLabel(value), edgeLabelPadding: 8 },
+              margin: { top: 2, right: 16, bottom: 0, left: 2 },
               yAxis: { position: 'right', nice: false, min: 0, max: 100 },
               series: built.series.concat(this.blankAnchor),
               annotation: built.annotation,
@@ -1417,8 +1721,8 @@
             interaction: TerminalPage.INTERACTION,
             crosshair: { ...TerminalPage.CROSSHAIR, lineColor: TerminalPage.RULER_COLOR },
             grid: TerminalPage.GRID,
-            xAxis: { type: 'category', formatter: (value) => this.displayLabel(value) },
-            margin: { top: 2, right: 16, bottom: 0, left: 12 },
+            xAxis: { type: 'category', formatter: (value) => this.displayLabel(value), edgeLabelPadding: 8 },
+            margin: { top: 2, right: 16, bottom: 0, left: 2 },
             yAxis: {
               position: 'right',
               nice: false,
@@ -1444,6 +1748,14 @@
           if (this.interval.ms >= 30 * 86400e3) return `${yy}-${mo}`;
           const md = `${mo}-${TerminalPage.pad2(date.getDate())}`;
           if (this.interval.ms >= 86400e3) return `${yy}-${md}`;
+          // 秒级周期**必须带秒**：类目轴按字符串去重，同一分钟里的两根会塌缩成一根
+          // （AGENTS「类目轴的两个硬约束」第 1 条，实测踩到过）
+          if (this.interval.ms < 60e3) {
+            return (
+              `${yy}-${md} ${TerminalPage.pad2(date.getHours())}:` +
+              `${TerminalPage.pad2(date.getMinutes())}:${TerminalPage.pad2(date.getSeconds())}`
+            );
+          }
           return `${yy}-${md} ${TerminalPage.pad2(date.getHours())}:${TerminalPage.pad2(date.getMinutes())}`;
         }
 
@@ -1723,6 +2035,23 @@
           return interval && interval.label ? interval.label : key;
         }
 
+        /**
+         * 抬头里那个时间戳：分钟级写 `09/28 10:34`、日线以上写 `2026/09/28`。
+         *
+         * 为什么不直接用横轴那套 `displayLabel()`：横轴为了不挤，只写「露多少」（当天只写时间），
+         * 而抬头那一格是**独立读数**、位置固定，写全更有用 —— 合约盘面也是把日期放在最前面。
+         */
+        readoutStamp(key) {
+          const text = String(key === null || key === undefined ? '' : key);
+          const seconds = /^(\d{2})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(text);
+          if (seconds) return `${seconds[2]}/${seconds[3]} ${seconds[4]}:${seconds[5]}:${seconds[6]}`;
+          const intraday = /^(\d{2})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
+          if (intraday) return `${intraday[2]}/${intraday[3]} ${intraday[4]}:${intraday[5]}`;
+          const daily = /^(\d{2})-(\d{2})-(\d{2})$/.exec(text);
+          if (daily) return `20${daily[1]}/${daily[2]}/${daily[3]}`;
+          return this.displayLabel(key);
+        }
+
         /** 周期分组名（下拉里的「分钟 / 小时 / …」）。 */
         groupLabel(group) {
           if (this.lang !== 'en') return group;
@@ -1778,6 +2107,8 @@
         mount() {
           // 先把主题写成 CSS 变量：图表 / 盘口 / 页面外壳吃的是同一份 token
           ICETradingChart.applyTerminalTheme(this.terminalTheme);
+          // 主题写进来的是「主题的」up/down；配色（涨红跌绿）可能已经翻过，这里覆写一次对齐
+          this.syncSchemeColors();
           this.stack = ICETradingChart.createPaneStack(
             document.getElementById('panes'),
             [
@@ -1794,6 +2125,15 @@
               },
               { id: 'volume', weight: 2, option: () => this.volumeOption },
               { id: 'indicator', weight: 2, option: () => this.indicatorPaneOption },
+              /**
+               * 第 4 块：深度图（盘口累计深度）。
+               *
+               * 为什么要单独一块、而不是把主图的 option 换掉：主图是 `primary: true`，
+               * 它的 option 会走 `toTradingOption` —— 那一步会强行套上 K 线的语义与量程
+               * （实测：深度图拿到了蜡烛的价区 41850–42400，横轴还被按类目轴处理，画面全空）。
+               * 非 primary 的 pane 不会被改写，数值横轴才立得住。
+               */
+              { id: 'depth', weight: 3, option: () => this.depthOption },
             ],
             // gap 用默认的 1px 分隔线（对齐主流终端的做法）
             // 主题：底色跟着面板走、网格极淡、轴标签用 muted 灰（对齐合约盘面的观感）
@@ -1837,6 +2177,8 @@
               this.setHint(`已填入盘口价 ${TerminalPage.price(price)}`);
             },
           });
+          // 深度那块默认收起（默认视图是「基本版」）；切换时由 setChartView 翻
+          this.stack.setPaneVisible('depth', false);
           // 盘口面板头的小工具：三态视图走 setView、精度走 setPriceStep（都是组件公开 API）
           const bookTools = document.querySelector('.book-tools');
           if (bookTools) {
@@ -1845,6 +2187,8 @@
               if (!btn || !this.book) return;
               this.book.setView(btn.getAttribute('data-book-view'));
               for (const item of bookTools.querySelectorAll('[data-book-view]')) item.classList.toggle('on', item === btn);
+              // 单侧视图下另一侧隐藏，可见的那侧要顺势拿整块高度
+              this.syncBookHeights();
             });
           }
           const stepSelect = document.getElementById('b-step');
@@ -1859,6 +2203,8 @@
           this.applyI18n();
           // 行情放在最后接：盘口 / 成交 / 持仓三个容器都建好了，第一条推送进来就能画
           this.mountFeed();
+          // 盘口两侧锁成整数行（买卖对称的收尾，见 syncBookHeights）
+          this.syncBookHeights();
           window.addEventListener('resize', () => this.resize());
         }
 
@@ -1873,15 +2219,20 @@
           layer.className = 'chrome';
           layer.innerHTML =
             '<div class="ohlc">' +
-            '<span class="sym">SYN/USDT</span>' +
-            '<span class="kv" data-k="interval">5m</span>' +
+            /**
+             * 字段与顺序对齐合约盘面：**时间在最前** → 开 / 高 / 低 / 收 → 涨跌幅 → 振幅。
+             *
+             * 三处与原来不同：① 交易对与周期不再重复（抬头与工具条上已经有了）；② 成交量挪回量图
+             * 那一行（它本来就属于量图）；③ 只留**涨跌幅**，绝对涨跌额抬头里已经给了。
+             * 振幅 =（高 − 低）/ 开，与盘面口径一致（实测：1546.7 ÷ 84,433 = 1.83%）。
+             */
+            '<span class="kv" data-k="time">-</span>' +
             `<span class="kv"><span data-ohlc-label="open">${this.messages.tooltip.open}</span> <b data-k="open">-</b></span>` +
             `<span class="kv"><span data-ohlc-label="high">${this.messages.tooltip.high}</span> <b data-k="high">-</b></span>` +
             `<span class="kv"><span data-ohlc-label="low">${this.messages.tooltip.low}</span> <b data-k="low">-</b></span>` +
             `<span class="kv"><span data-ohlc-label="close">${this.messages.tooltip.close}</span> <b data-k="close">-</b></span>` +
-            `<span class="kv"><span data-ohlc-label="volume">${this.messages.tooltip.volume}</span> <b data-k="volume">-</b></span>` +
-            '<span class="kv" data-k="chg">-</span>' +
-            '<span class="kv" data-k="time">-</span>' +
+            '<span class="kv"><span data-i18n="legend.change">涨跌幅</span> <b data-k="chg">-</b></span>' +
+            '<span class="kv"><span data-i18n="legend.amplitude">振幅</span> <b data-k="amp">-</b></span>' +
             '</div>' +
             '<div class="session-layer"></div>' +
             '<div class="pane-title" data-pane="volume"></div>' +
@@ -1893,7 +2244,14 @@
             '<div class="lastline"></div>' +
             '<div class="tag price">-</div>' +
             '<div class="tag last">-</div>' +
-            '<div class="tag time">-</div>';
+            '<div class="tag time">-</div>' +
+            /**
+             * 可见窗口的**最高 / 最低价标记**（盘面在极值那一根上打一条短横线 + 价格）。
+             * 顺序是「文字在前、短线在后」：元素右缘贴着那一根，两者都落在它的左边 ——
+             * 价格轴在右侧，左边才是空的。
+             */
+            '<div class="extreme high"><b>-</b><i></i></div>' +
+            '<div class="extreme low"><b>-</b><i></i></div>';
           document.getElementById('panes').appendChild(layer);
           // 横线颜色与引擎竖线共用一个来源
           document.documentElement.style.setProperty('--ruler', TerminalPage.RULER_COLOR);
@@ -1914,6 +2272,8 @@
             ptag: layer.querySelector('.tag.price'),
             ltag: layer.querySelector('.tag.last'),
             xtag: layer.querySelector('.tag.time'),
+            extremeHigh: layer.querySelector('.extreme.high'),
+            extremeLow: layer.querySelector('.extreme.low'),
           };
           this.syncChromeBox();
           this.syncDrawBar();
@@ -1955,6 +2315,32 @@
             const rect = chart.ice.canvasEl.getBoundingClientRect();
             this.paneGeom[id] = { top: rect.top - canvasRect.top, height: rect.height };
           }
+          /**
+           * 画线工具条**压住绘图区左侧那段留白**。
+           *
+           * 引擎会给绘图区留一段左内缩（= 首末 x 标签探出绘图区的那半截 + 留白，见 ice-chart
+           * `layout.ts` 的 `edgeLabelPadding`），那段本来就是**空的**。不压的话，工具条那 38px
+           * 和这段留白会连成一片 —— 看上去就是「工具条和 K 线之间一大段空档」。
+           * 压上去之后工具条的右缘正好落在绘图区左缘：空档变成 0，绘图区还宽了这一段。
+           *
+           * 用**实测的 `plot.x`** 而不是写死像素：换语言 / 换周期会让首末标签变宽，内缩跟着变，
+           * 写死就会要么留缝、要么盖住第一根 K 线。设这条会让布局变一次，但 `plot.x` 只取决于
+           * 标签宽度、与画布宽度无关，所以再跑一遍结果相同（幂等）。
+           */
+          const priceChart = this.stack.chartOf('price');
+          const pricePlot = priceChart ? ICETradingChart.plotRect(priceChart) : null;
+          const drawBar = document.getElementById('draw-bar');
+          if (drawBar && pricePlot) {
+            drawBar.style.marginRight = `${-pricePlot.x}px`;
+            /**
+             * 同一段留白也被**工具条那一行**的左端压着：画线工具条（`z-index: 3`）盖住了
+             * `#panes` 最左边 `plot.x` 那几十像素，于是工具条上的**第一个按钮点不动**
+             * （实测：把「1秒」放到收藏第一位后，它的点击被 `#draw-bar` 拦截）。
+             * 给带补一段等宽的左内边距，让工具条的按钮从留白右边开始排。
+             */
+            const band = document.querySelector('.chart-band');
+            if (band) band.style.paddingLeft = `${pricePlot.x}px`;
+          }
           this.placeTitles();
         }
 
@@ -1995,6 +2381,23 @@
           });
           document.getElementById('btn-reset').addEventListener('click', () => this.rebuild('已重置'));
           document.getElementById('btn-latest').addEventListener('click', () => this.resumeFollow());
+          // 抬头的「更多」：展开 / 收起次要指标（状态挂在 .symbol-bar 上，缩展由 CSS 负责）
+          const more = document.getElementById('t-more');
+          if (more) {
+            more.addEventListener('click', () => {
+              const on = document.querySelector('.symbol-bar').classList.toggle('more-on');
+              more.setAttribute('aria-expanded', on ? 'true' : 'false');
+            });
+          }
+          // 图表视图切换（基本版 / 深度图）
+          const viewSwitch = document.getElementById('view-switch');
+          if (viewSwitch) {
+            viewSwitch.addEventListener('click', (event) => {
+              const button = event.target && event.target.closest ? event.target.closest('[data-view]') : null;
+              if (!button) return;
+              this.setChartView(button.getAttribute('data-view'));
+            });
+          }
           // 脚注上的行情状态：点一下把连接掐掉，看客户端自己重连 + 重放订阅
           const chip = document.getElementById('s-feed');
           if (chip) chip.addEventListener('click', () => this.simulateFeedDrop());
@@ -2058,8 +2461,19 @@
             if (mode === 'replace') options.render = () => this.buildReplacementBar();
             this.toolbar = ICETradingChart.createChartToolbar(options);
             if (this.toolbar.element) {
+              /**
+               * 视图切换（基本版 / 深度图）挂在**工具条那一行的右端** —— 盘面就是这个位置。
+               *
+               * 做法：库的工具条自己管自己的根节点，页面**不动它的内部**；只是把它和切换一起装进
+               * 一个 flex 行，再把这个行当占带交回去。库组件照旧 `update()`，面板结构一个字节没改。
+               */
+              const band = document.createElement('div');
+              band.className = 'chart-band';
+              const switchNode = document.getElementById('view-switch');
+              band.appendChild(this.toolbar.element);
+              if (switchNode) band.appendChild(switchNode);
               this.stack.setToolbar({
-                element: this.toolbar.element,
+                element: band,
                 // 每帧的刷新只走工具条自己的「按签名更新」——**不重填面板**，
                 // 否则面板开着时正在输入的参数框会被一帧一次的 innerHTML 冲掉
                 update: () => this.toolbar && this.toolbar.update(),
@@ -2102,14 +2516,22 @@
             .filter((key) => this.intervalOf(key))
             .map((key) => ({
               id: `fav:${key}`,
-              label: key,
-              title: key,
+              // 与周期下拉**同一套名字**（`1 分钟` / `1 小时`…）：早先这里直接写 key（`5m`），
+              // 于是同一个周期在工具条上是 `5m`、在下拉里是 `5 分钟`，两处对不上。
+              // 用函数型 label → 按钮上的字自己跟着语言与当前值走（`title` 不给就跟着 label）
+              label: () => this.intervalLabel(key),
               active: () => this.intervalKey === key,
               onClick: (ctx) => this.setIntervalKey(key, ctx),
             }));
           items.push(
             // 周期：按钮上的字跟着状态走（`label` 可以是函数），面板是页面自己的（收藏 + 自定义周期）
-            { id: 'intervals', icon: 'clock', label: () => this.intervalKey, menu: (ctx) => this.panel('intervals', ctx) },
+            // 触发器的字与收藏按钮同一套（`5 分钟`，不是 `5m`）—— 同一页里两处名字必须一致
+            {
+              id: 'intervals',
+              icon: 'clock',
+              label: () => this.intervalLabel(this.intervalKey),
+              menu: (ctx) => this.panel('intervals', ctx),
+            },
             // 类型：库的内置项（候选由页面给，见 chartTypeList）
             'type',
             {
@@ -2501,15 +2923,67 @@
           return undefined;
         }
 
+        /**
+         * 把「涨跌配色」覆写到 CSS 变量上。
+         *
+         * 页面里用 `var(--up)` / `var(--down)` 的地方（买入 / 卖出按钮的底色、盘口图标里的色块、
+         * 若干 `.up` / `.down` 文字）必须跟着 `setScheme`（涨红跌绿）走 —— 但
+         * `applyTerminalTheme()` 写进去的是**主题的** up/down，不会因为换配色而翻。
+         * 所以每次「应用主题」和「切换配色」之后都要调这里覆写一次（内联样式优先于样式表）。
+         */
+        syncSchemeColors() {
+          const root = document.documentElement.style;
+          root.setProperty('--up', this.upColor);
+          root.setProperty('--down', this.downColor);
+        }
+
         /** 涨跌配色（红涨绿跌 / 绿涨红跌）：盘口、蜡烛、指标色一起换，色值全取自主题 token。 */
         setScheme(scheme, ctx) {
           if (ctx && ctx.closeMenu) ctx.closeMenu();
           if (!scheme || scheme === this.scheme) return undefined;
           this.scheme = scheme;
           if (this.book) this.book.setPalette({ upColor: this.upColor, downColor: this.downColor });
+          // 页面外壳里那些 `var(--up)` / `var(--down)`（买卖按钮底、盘口图标色块）也要跟着翻
+          this.syncSchemeColors();
           this.invalidate();
           this.renderToolbar();
           return undefined;
+        }
+
+        /**
+         * 切换图表视图：`basic`（K 线）/ `depth`（盘口累计深度）。
+         *
+         * 走 `stack.setPaneVisible` **而不是重建 pane 栈**：重建会把缩放窗口与画线一起丢掉
+         * （AGENTS 里记着这个代价），而切换视图只是「换一种看法」，不该动用户的东西。
+         * 顺带藏掉在深度图里没有意义的页面外壳（抬头读数 / 准星 / 价签 / 画线覆盖层）。
+         */
+        setChartView(view) {
+          const next = view === 'depth' ? 'depth' : 'basic';
+          if (this.chartView === next) return;
+          this.chartView = next;
+          const depth = next === 'depth';
+          if (this.drawing) this.drawing.setMode(null);
+          // 基本版 = K 线 + 量 + 指标；深度图 = 只有那块深度 pane（副图全收）
+          this.stack.setPaneVisible('price', !depth);
+          this.stack.setPaneVisible('volume', !depth);
+          this.stack.setPaneVisible('indicator', !depth);
+          this.stack.setPaneVisible('depth', depth);
+          if (depth) this.fitDepthDomain();
+          if (this.chrome) this.chrome.layer.style.display = depth ? 'none' : '';
+          for (const id of ['draw-bar']) {
+            const node = document.getElementById(id);
+            if (node) node.style.display = depth ? 'none' : '';
+          }
+          // 画线覆盖层挂在主图容器里（它自己那层 SVG）—— 深度图里不该露出来
+          const holder = this.stack.holderOf('price');
+          const overlay = holder ? holder.querySelector('svg') : null;
+          if (overlay) overlay.style.display = depth ? 'none' : '';
+          for (const button of document.querySelectorAll('#view-switch button')) {
+            button.classList.toggle('on', button.getAttribute('data-view') === next);
+          }
+          this.readoutSig = '';
+          this.refreshChartFromFeed();
+          this.setHint(depth ? '已切到深度图（盘口累计深度，副图收起）' : '已切回基本版');
         }
 
         /** 「显示」里的开关当前值（id 与 `displayList()` 一一对应 —— 对不上就是静默无效，踩过）。 */
@@ -2821,7 +3295,12 @@
                     : null,
               }),
               ICETradingChart.createDepthTopic({
-                depth: TerminalPage.LEVELS,
+                /**
+                 * 存储留**多深**，和盘口显示几档是两件事：显示 10 档，但存储必须留更深。
+                 * 盘口的「聚合精度」是在原始档位上做的，只留 10 档时聚到 5 / 10 会把盘口删空
+                 * （实测聚到 10 只剩 2 行）—— 真实交换机推的就是几百档，这里留 BOOK_DEPTH。
+                 */
+                depth: TerminalPage.BOOK_DEPTH,
                 subscribe: (params) => ({ op: 'sub', ch: 'depth', sym: params.symbol }),
                 decode: (message) =>
                   message && message.ch === 'depth' && message.sym === symbol ? { key: message.sym, message: message.data } : null,
@@ -2972,13 +3451,55 @@
           this.syncChrome();
         }
 
-        /** 用深度 store 渲染盘口（`bids` / `asks` 已经是排好序、裁到设定档数的）。 */
+        /**
+         * 用深度 store 渲染盘口（`bids` / `asks` 已按价格排好序、并裁到存储深度）。
+         *
+         * ⚠️ 这里**不能再按显示档数切一刀**：组件的聚合是「先按步长并档、再取前十档」，
+         * 喂给它 10 档原始档位时，聚到 5 / 10 之后就没有档可取了（实测只剩 2~3 行）——
+         * 看上去像组件坏了，其实是应用侧提前把簿子截断了。存储那侧的 `depth` 负责上限。
+         */
         syncBookFromFeed() {
           const store = this.feed ? this.feed.data(this.depthKey) : null;
           const book = store ? store.book() : null;
           if (!book) return;
-          this.bookData = { asks: book.asks.slice(0, TerminalPage.LEVELS), bids: book.bids.slice(0, TerminalPage.LEVELS) };
+          this.bookData = { asks: book.asks, bids: book.bids };
           this.renderBook();
+        }
+
+        /**
+         * 把盘口两侧的高度**各自锁成整数行**（买卖对称的收尾）。
+         *
+         * 两侧各占一半高度（见 CSS 里 `.ice-book-side` 那段），但「一半」未必是行高的整数倍
+         * —— 不处理就会在裁切边界留一条半行，看着像渲染坏了。所以这里算一次「每侧能放几行」，
+         * 再把高度写成 `n × 行高`。单侧视图（仅买 / 仅卖）时另一侧已隐藏，可见的那侧拿整块高度。
+         */
+        syncBookHeights() {
+          const host = document.getElementById('order-book');
+          if (!host) return;
+          // ⚠️ 示例页是**纯 JS**，这里不能写 TS 泛型（`querySelectorAll<HTMLElement>(…)` 会被当成
+          // 比较运算求值成 false，`Array.from(false)` 得到空数组 → 整个方法静默早退，实测踩过）
+          const sides = Array.from(host.querySelectorAll('.ice-book-side'));
+          /**
+           * 行高必须从**可见的那一侧**里取。
+           *
+           * 别在全盘范围里「找第一行没被隐藏的」：行自己的 `display` 是 ''，但它的父级
+           * `.ice-book-side` 可能整个 `display:none`（仅买 / 仅卖视图），量出来是 0 →
+           * 被下面的守卫早退，单侧视图的高度就永远不更新（实测踩过）。
+           */
+          const visibleSide = sides.find((el) => el.style.display !== 'none');
+          const sample = visibleSide
+            ? Array.from(visibleSide.querySelectorAll('.ice-book-row')).find((row) => row.style.display !== 'none')
+            : null;
+          const head = host.querySelector('.ice-book-head');
+          const mid = host.querySelector('.ice-book-mid');
+          if (!sides.length || !sample) return;
+          const rowH = sample.getBoundingClientRect().height;
+          const chromeH = (head ? head.getBoundingClientRect().height : 0) + (mid ? mid.getBoundingClientRect().height : 0);
+          const avail = host.clientHeight - chromeH;
+          const shown = sides.filter((el) => el.style.display !== 'none').length || 1;
+          if (!(rowH > 0) || !(avail > rowH)) return;
+          const height = `${Math.round(Math.max(1, Math.floor(avail / rowH / shown)) * rowH)}px`;
+          for (const el of sides) if (el.style.height !== height) el.style.height = height;
         }
 
         /** 用成交 topic 的 store 渲染「最新成交」。 */
@@ -3029,20 +3550,34 @@
         }
 
         /**
-         * 网关侧的**盘口梯子**：以现价为锚、每档 1 USDT 的十档（演示用的最小变动价位）。
+         * 网关侧的**盘口梯子**：以现价为锚、每档 1 USDT 的簿子（演示用的最小变动价位）。
          *
          * 为什么梯子要跟着现价走：盘口是「围绕最新价的一扇窗」。真实网关在价格移动时会把
          * 离开窗口的档**删掉**、补进新档；只 upsert 不删除的话，一张 4 万的盘口会慢慢攒下
          * 一堆陈价，最后买一高于卖一（价差变成负数）—— 演示页早先就是这个毛病。
+         *
+         * 三条「别让它一眼假」的口径（都是对着真实盘口改的）：
+         * ① **价差不是固定的**：早先写死「买一 = base - tick、卖一 = base + tick」，价差于是
+         *    恒等于 2 个 tick、永远不会变；真实盘口绝大多数时候就是 1 个 tick，偶尔拉到 2~3。
+         * ② **量随距离递增**：早先每档独立均匀随机，两侧十条长短不一的色块；真实簿子越远越厚。
+         * ③ **精度到最小下单步长**：早先用两位小数生成、页面用三位小数显示，数量列第三位
+         *    **恒为 0**（纯补位）。现在按 0.001 生成。
          */
         depthLadder() {
           const tick = TerminalPage.BOOK_TICK;
           const base = Math.round(this.price / tick) * tick;
+          // 价差：85% 的 tick 是 1 个、其余 2 个（两边各自偏移，买一卖一都落在 tick 网格上）
+          const gap = Math.random() < 0.85 ? 1 : 2;
+          const bestBid = TerminalPage.round2(base - (gap - 1) * tick);
+          const bestAsk = TerminalPage.round2(base + tick);
           const bids = [];
           const asks = [];
-          for (let i = 1; i <= TerminalPage.LEVELS; i++) {
-            bids.push({ price: TerminalPage.round2(base - tick * i), size: TerminalPage.round2(0.2 + Math.random() * 2.4) });
-            asks.push({ price: TerminalPage.round2(base + tick * i), size: TerminalPage.round2(0.2 + Math.random() * 2.4) });
+          for (let i = 0; i < TerminalPage.BOOK_DEPTH; i++) {
+            // 越远越厚（累计曲线是凸的）+ 噪声；买卖两侧各自抽噪声，于是深度天然失衡
+            const bidsSize = TerminalPage.round3((0.12 + i * 0.018) * (0.55 + Math.random() * 0.9));
+            const asksSize = TerminalPage.round3((0.12 + i * 0.018) * (0.55 + Math.random() * 0.9));
+            bids.push({ price: TerminalPage.round2(bestBid - tick * i), size: bidsSize });
+            asks.push({ price: TerminalPage.round2(bestAsk + tick * i), size: asksSize });
           }
           return { bids, asks };
         }
@@ -3303,6 +3838,8 @@
           if (ctx && ctx.closeMenu) ctx.closeMenu();
           this.terminalTheme = key === 'light' ? ICETradingChart.LIGHT_TERMINAL_THEME : ICETradingChart.DARK_TERMINAL_THEME;
           ICETradingChart.applyTerminalTheme(this.terminalTheme);
+          // 换肤同样会重置 --up / --down，配色若已翻过要再覆写一次（见 syncSchemeColors）
+          this.syncSchemeColors();
           if (this.book) this.book.setTheme(this.terminalTheme);
           // 图表主题是在建栈那一刻解析的，换肤要显式告诉 pane 栈（它内部重新求值 option 再应用）
           if (this.stack) this.stack.setTheme(ICETradingChart.terminalThemeToChartTheme(this.terminalTheme));
@@ -3369,6 +3906,9 @@
         bindAxisGestures() {
           const host = document.getElementById('panes');
           host.addEventListener('dblclick', (event) => this.onAxisDblclick(event));
+          // 触控板横向双指 = 平移时间轴。必须在**捕获阶段**挂：下面那条标尺滚轮、以及引擎
+          // 的全局滚轮监听都在冒泡阶段，捕获才抢得到这一笔（见 onTrackpadWheel）。
+          host.addEventListener('wheel', (event) => this.onTrackpadWheel(event), { passive: false, capture: true });
           // 标尺上的滚轮必须 preventDefault（否则整页跟着滚），所以这里不能是 passive
           host.addEventListener('wheel', (event) => this.onAxisWheel(event), { passive: false });
           host.addEventListener('contextmenu', (event) => this.onAxisContextMenu(event));
@@ -3444,6 +3984,58 @@
           if (!this.timeAxisAt(event.clientX, event.clientY)) return;
           event.preventDefault();
           this.resumeFollow('时间轴已重置（回到最新）');
+        }
+
+        /**
+         * 触控板**横向**双指 = 平移时间轴（竖向仍然归缩放）。
+         *
+         * 为什么得在页面里拦：引擎的滚轮只读 `deltaY`（`InteractionController.onBusWheel`），
+         * **完全无视 `deltaX`**。触控板上横向双指的 `deltaY` 是 0，会被当成「向下滚一格」，
+         * 于是用户想「左右看看 K 线」时画面反而一路**缩小** —— 就是那个「很奇怪」的行为。
+         *
+         * 这里在**捕获阶段**先判一次主方向（引擎的轮子挂在 window 的冒泡阶段，捕获抢先）：
+         * - 横向为主 → 翻译成时间轴平移，并就地拦下，不让引擎再收到；
+         * - 竖向、以及斜向偏竖 → 原样放行：指针在绘图区里归引擎缩放，在右侧标尺上归
+         *   页面的 `onAxisWheel` 缩数值轴。
+         *
+         * 平移量按「像素 → 根」换算并**带余数累加**（见 `wheelPanAcc`）：触控板的 deltaX 是
+         * 连续小量，直接取整会一直凑不满一根，`panTimeAxis` 还会把 0 当成「没给 bars」而大跳。
+         */
+        onTrackpadWheel(event) {
+          const deltaX = Number(event.deltaX) || 0;
+          const deltaY = Number(event.deltaY) || 0;
+          if (!deltaX || Math.abs(deltaX) <= Math.abs(deltaY)) return;
+          /**
+           * ⚠️ 这里**不许**像 `onAxisWheel` / 拖拽那样「画线工具武装就让开」。
+           *
+           * 画线层只用 **pointer** 事件（`src/drawing.ts` 里 `wheel` 出现 0 次），滚轮跟画线
+           * 毫无关系 —— 让开只会把这笔横向手势漏给引擎，而引擎把 `deltaY = 0` 读成「向下滚」
+           * 而**缩小**（实测：武装后横向滚 6 次，窗口 120 → 360 根）。主流看盘软件里画着线
+           * 也照常缩放 / 平移，所以滚轮一律走这条，不看画线状态。
+           */
+          const chart = this.stack ? this.stack.chartOf('price') : null;
+          if (!chart) return;
+          // 拦下：这一笔归平移，别让引擎把 deltaY=0 读成「缩小」
+          event.preventDefault();
+          event.stopPropagation();
+          const plot = ICETradingChart.plotRect(chart);
+          const domain = chart.getDomain('x');
+          const count = domain ? domain.length : 0;
+          // 一根占多少像素：可见窗口铺满绘图区宽（类目轴等宽）
+          const perBar = plot && plot.width > 0 && count > 1 ? plot.width / (count - 1) : 8;
+          /**
+           * `deltaX > 0` = **向右滚动** = 内容左移（看到右边更新的那一段）—— 也就是
+           * 「双指往左滑」与「用鼠标把 K 线往左拖」在同一个方向上。三种手势必须同号，
+           * 所以这里**直接累加**，不要翻符号（第一版写成 `-=`，方向正好反了）。
+           * `panTimeAxis` 的口径：正数 = 往新的数据看。
+           */
+          this.wheelPanAcc += deltaX / perBar;
+          const bars = Math.trunc(this.wheelPanAcc);
+          if (!bars) return;
+          this.wheelPanAcc -= bars;
+          if (ICETradingChart.panTimeAxis(chart, { bars })) {
+            this.stack.syncDomains();
+          }
         }
 
         /** 右侧标尺滚轮 = 缩放该 pane 的数值轴（指针指着的那个价格停在原地）。 */
@@ -3648,8 +4240,9 @@
           else if (key === 'macdSlow') this.macdParams = { ...this.macdParams, slow: period };
           else if (key === 'macdSignal') this.macdParams = { ...this.macdParams, signal: period };
           else if (key === 'rsi') this.rsiPeriod = period;
-          else if (key === 'maFast') this.maPeriods = [period, this.maPeriods[1]];
-          else if (key === 'maSlow') this.maPeriods = [this.maPeriods[0], period];
+          // 只替换被改的那一档、**后面的周期原样保留**（默认三条 7/25/99，改快线不能把 99 丢掉）
+          else if (key === 'maFast') this.maPeriods = [period].concat(this.maPeriods.slice(1));
+          else if (key === 'maSlow') this.maPeriods = [this.maPeriods[0], period].concat(this.maPeriods.slice(2));
           else if (key === 'emaFast') this.emaPeriods = [period, this.emaPeriods[1]];
           else if (key === 'emaSlow') this.emaPeriods = [this.emaPeriods[0], period];
           else if (key === 'boll') this.bollPeriod = period;
@@ -3754,6 +4347,53 @@
           if (tool) return this.setDrawingTool(this.drawing.mode() === tool ? null : tool);
           const action = node.getAttribute('data-action');
           return this.runDrawingAction(action);
+        }
+
+        /**
+         * 可见窗口的**最高 / 最低价标记**（盘面在极值那一根上打一条短横线 + 价格）。
+         *
+         * 口径：极值取**可见窗口**内的 K 线（不是全量）—— 窗口一动它就跟着换，这才是盘面语义。
+         * 视窗在 `paintPointer` 之外随时会变（拖动 / 缩放 / 跟随推流），所以这里自成一个签名，
+         * 挂在 `syncChrome()` 的早退**之前**（与 `syncSessionLines` 同一处理）。
+         */
+        syncExtremes() {
+          const high = this.chrome && this.chrome.extremeHigh;
+          const low = this.chrome && this.chrome.extremeLow;
+          if (!high || !low) return;
+          const chart = this.stack ? this.stack.chartOf('price') : null;
+          const plot = chart ? ICETradingChart.plotRect(chart) : null;
+          const rows = this.chartView === 'basic' ? this.visibleCandles().filter((row) => row.o !== undefined) : [];
+          if (!chart || !plot || rows.length < 2) {
+            high.style.display = 'none';
+            low.style.display = 'none';
+            this.extremeSig = '';
+            return;
+          }
+          let top = rows[0];
+          let bottom = rows[0];
+          for (const row of rows) {
+            if (row.h > top.h) top = row;
+            if (row.l < bottom.l) bottom = row;
+          }
+          const signature = `${top.x}:${top.h}|${bottom.x}:${bottom.l}|${plot.width}`;
+          if (signature === this.extremeSig) return;
+          this.extremeSig = signature;
+          const width = this.canvasBox ? this.canvasBox.width : 0;
+          const place = (node, row, value) => {
+            const x = ICETradingChart.categoryToX(chart, row.x);
+            const y = ICETradingChart.priceToY(chart, value);
+            if (x === null || y === null || !isFinite(x) || !isFinite(y)) {
+              node.style.display = 'none';
+              return;
+            }
+            node.style.display = '';
+            node.querySelector('b').textContent = TerminalPage.price(value);
+            // 右缘贴着那一根：文字与短线都落在它的左侧（价格轴在右，左侧才是空的）
+            node.style.right = `${Math.max(0, width - x)}px`;
+            node.style.top = `${y}px`;
+          };
+          place(high, top, top.h);
+          place(low, bottom, bottom.l);
         }
 
         /**
@@ -3911,6 +4551,7 @@
           this.chromeSig = '';
           this.syncChromeBox();
           this.syncChrome(true);
+          this.syncBookHeights();
         }
 
         step() {
@@ -3959,10 +4600,20 @@
 
         renderBook() {
           if (!this.book) return;
-          this.book.update(this.bookData, {
-            mid: this.price,
-            midColor: this.price >= this.open24 ? this.upColor : this.downColor,
-          });
+          /**
+           * 只给 `mid`、**不给 `midColor`**：中间行的颜色与箭头由组件按「最新价 vs 上一笔」
+           * 自己判 —— 真实盘口就是这么做的（与参照价相等时是中性，而不是 24h 涨跌色）。
+           * 传了 `midColor` 会盖掉这个判定（它的优先级更高，是给「想自己指定颜色」的调用方留的）。
+           */
+          this.book.update(this.bookData, { mid: this.price });
+          // ⚠️ 高度必须在**这里**重算：挂载那一刻行里还没有数据、字体也还没定，量到的行高会偏小
+          // （实测 19px vs 真值 20.69px），据此锁出来的高度就会让内容溢出容器、买盘被容器再裁一刀。
+          this.syncBookHeights();
+          // 深度图：盘口一变就重算那两条面积（数据源就是刚推过来的这份梯子）
+          if (this.chartView === 'depth') {
+            this.stack.refresh({ animate: false, preserveView: true });
+            this.fitDepthDomain();
+          }
         }
 
         /**
@@ -3987,6 +4638,16 @@
           document.getElementById('t-low').textContent = TerminalPage.price(this.low24);
           document.getElementById('t-vol').textContent = ICETradingChart.formatVolume(this.volume24);
           document.getElementById('t-amount').textContent = ICETradingChart.formatVolume(this.volume24 * this.price);
+          // 合约持仓量（演示值）：真实值来自交易所的持仓量接口，这里按成交额的固定倍数合成；
+          // 币本位那一档再除以价格。**两档都在「更多」里**（次要口径，展开才看）。
+          const openInterest = this.volume24 * this.price * 1.35;
+          document.getElementById('t-oi').textContent = ICETradingChart.formatVolume(openInterest);
+          // 振幅的口径在库里（`amplitudePct`）—— 抬头与 K 线图例两处必须同一份实现
+          document.getElementById('t-amp').textContent = ICETradingChart.formatPctFixed(
+            ICETradingChart.amplitudePct(this.high24, this.low24, this.low24),
+            false
+          );
+          document.getElementById('t-oi-coin').textContent = ICETradingChart.formatVolume(this.price ? openInterest / this.price : 0);
           this.renderFunding();
         }
 
@@ -4021,7 +4682,8 @@
           const list = store && store.list ? store.list() : [];
           const pos = list.length ? list[0] : null;
           if (!pos) {
-            body.innerHTML = '<tr><td class="empty" colspan="8">暂无持仓</td></tr>';
+            // 走文案目录（早先写死中文：切到英文时这一行不会翻 —— 同页其他空态都是走目录的）
+            body.innerHTML = `<tr><td class="empty" colspan="8">${this.t('empty.positions')}</td></tr>`;
             document.getElementById('p-count').textContent = '0';
             document.getElementById('o-avail').textContent = `${ICETradingChart.formatVolume(TerminalPage.EQUITY)} USDT`;
             return;
@@ -4053,7 +4715,7 @@
           const body = document.getElementById('orders');
           document.getElementById('ord-count').textContent = String(this.orders.length);
           if (!this.orders.length) {
-            body.innerHTML = '<tr><td class="empty" colspan="7">暂无委托</td></tr>';
+            body.innerHTML = `<tr><td class="empty" colspan="7">${this.t('empty.orders')}</td></tr>`;
             return;
           }
           body.innerHTML = this.orders
@@ -4086,25 +4748,29 @@
           const reading = this.readout.read();
           if (!reading || !this.chrome) return;
           const signature = [
-            reading.index, reading.close, reading.volume, this.scheme, this.intervalKey, this.paneKind,
+            // 高 / 低也要进签名：正在走的那根 K 只动 high/low 时（index 与 close 都没变）
+            // 抬头里那几个数会停在上一笔 —— 振幅正是由 high/low 算的
+            reading.index, reading.close, reading.high, reading.low, reading.volume, this.scheme, this.intervalKey, this.paneKind,
             this.macdParams.fast, this.macdParams.slow, this.macdParams.signal, this.rsiPeriod,
           ].join(':');
           if (signature === this.readoutSig) return;
           this.readoutSig = signature;
-          const color = reading.rising ? this.upColor : this.downColor;
           const tone = reading.rising ? 'up' : 'down';
           const field = (key) => this.chrome.fields[key];
-          field('interval').textContent = this.intervalLabel(this.intervalKey);
           this.renderPaneTitles(reading, tone);
+          // 时间在最前（对齐合约盘面）；交易对 / 周期不重复 —— 抬头与工具条上已经有了
+          field('time').textContent = this.readoutStamp(reading.xValue);
           field('open').textContent = TerminalPage.price(reading.open);
           field('high').textContent = TerminalPage.price(reading.high);
           field('low').textContent = TerminalPage.price(reading.low);
           field('close').textContent = TerminalPage.price(reading.close);
-          field('close').style.color = color;
-          field('volume').textContent = reading.volume === null ? '-' : ICETradingChart.formatVolume(reading.volume);
-          field('chg').textContent = `${ICETradingChart.formatSigned(TerminalPage.round2(reading.change))} ${TerminalPage.pct(reading.changePct)}`;
-          field('chg').style.color = color;
-          field('time').textContent = this.displayLabel(reading.xValue);
+          // 只留涨跌幅（绝对涨跌额抬头里已经有了，币安也是这么分的）
+          field('chg').textContent = ICETradingChart.formatPctFixed(reading.changePct, true);
+          // 振幅 =（高 − 低）/ 开 —— 与盘面口径一致（实测：1546.7 ÷ 84,433 = 1.83%）
+          field('amp').textContent = ICETradingChart.formatPctFixed(
+            ICETradingChart.amplitudePct(reading.high, reading.low, reading.open),
+            false
+          );
           const plot = ICETradingChart.plotRect(this.stack.chartOf('price'));
           if (plot) {
             this.chrome.ohlc.style.left = `${plot.x + 8}px`;
@@ -4151,7 +4817,9 @@
                 `<span class="item${hidden ? ' off' : ''}" data-series="${series.id}">` +
                 `<i class="swatch" style="background:${series.color || '#94a3b8'}"></i>` +
                 `<span class="name">${series.name || series.id}</span>` +
-                `<span class="val">${value === null ? '-' : TerminalPage.round2(value)}</span>` +
+                // 均线值走**报价口径**（千分位 + 固定两位小数）：`round2` 会写成 42201.5 这种，
+                // 既没有千分位、宽度也随数值跳 —— 盘面上一律是 `42,245.16`
+                `<span class="val">${value === null ? '-' : TerminalPage.price(value)}</span>` +
                 '</span>'
               );
             })
@@ -4167,9 +4835,37 @@
           const volume = this.chrome.volumeTitle;
           if (volume) {
             const text = reading.volume === null ? '-' : ICETradingChart.formatVolume(reading.volume);
+            /**
+             * 量图那一行对齐合约盘面：`Vol(SYN) 2.44K  Vol(USDT) 101.4M  2.1K  2.3K`
+             * —— 末尾两个是**均量线的当前值**（不带名字、用线的颜色区分）。
+             *
+             * `Vol(USDT)` 用「量 × 收盘价」近似：演示数据里没单独存成交额，真实行情里
+             * 这一列是逐笔累加出来的，量纲一致即可。
+             */
+            const usdt = reading.volume === null ? null : ICETradingChart.formatVolume(reading.volume * reading.close);
+            const valueAt = (rows) => {
+              const hit = rows && rows[reading.index];
+              if (hit && hit.x === reading.xValue && typeof hit.y === 'number' && isFinite(hit.y)) return hit.y;
+              for (let i = (rows ? rows.length : 0) - 1; i >= 0; i--) {
+                const y = rows[i] && rows[i].y;
+                if (typeof y === 'number' && isFinite(y)) return y;
+              }
+              return null;
+            };
+            const maValues = this.volumeMa
+              ? this.volumeMaSeries
+                  .map((series) => {
+                    const value = valueAt(series.data);
+                    return `<span class="val" style="color:${series.color}">${value === null ? '-' : ICETradingChart.formatVolume(value)}</span>`;
+                  })
+                  .join('')
+              : '';
             volume.innerHTML =
-              '<span class="name">Vol</span>' +
-              `<span class="val ${reading.volume === null ? '' : tone}">${text}</span>`;
+              '<span class="name">Vol(SYN)</span>' +
+              `<span class="val ${reading.volume === null ? '' : tone}">${text}</span>` +
+              '<span class="name">Vol(USDT)</span>' +
+              `<span class="val">${usdt === null ? '-' : usdt}</span>` +
+              maValues;
           }
           const indicator = this.chrome.indicatorTitle;
           if (!indicator) return;
@@ -4197,8 +4893,10 @@
         syncChrome(force) {
           const priceChart = this.stack ? this.stack.chartOf('price') : null;
           if (!priceChart || !this.chrome) return;
-          // 会话分隔线有自己的签名（视窗一变就重建那几条竖线），放在几何签名早退之前
+          // 会话分隔线 / 极值标记**各有自己的签名**（视窗一变就变），放在几何签名早退之前 ——
+          // 否则「只平移不缩放」时几何没变，这两样就停在旧窗口上（实测踩过同类问题）
           this.syncSessionLines(force);
+          this.syncExtremes();
           const plot = ICETradingChart.plotRect(priceChart);
           if (!plot) return;
           const reading = this.readout.read();
@@ -4473,7 +5171,9 @@
           strip.innerHTML = this.tickers
             .map((item) => {
               const cls = item.pct >= 0 ? 'up' : 'down';
-              return `<span class="tk ${cls}">${item.symbol} <b>${item.pct >= 0 ? '+' : ''}${item.pct.toFixed(2)}%</b> <i>${item.price.toFixed(item.digits)}</i></span>`;
+              // 盘面口径：跑马灯里只给「交易对 + 涨跌幅」—— 交易对是中性色、只有百分比上色。
+              // 价格不在这里重复（抬头行有当前交易对的实时价，别的品种的价没人看）。
+              return `<span class="tk">${item.symbol} <b class="${cls}">${item.pct >= 0 ? '+' : ''}${item.pct.toFixed(2)}%</b></span>`;
             })
             .join('');
         }

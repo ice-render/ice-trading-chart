@@ -572,6 +572,70 @@ test.describe('K 线终端示例页', () => {
     expect(fitted[1]).toBeGreaterThanOrEqual(auto.max - 1e-6);
   });
 
+  test('触控板横向双指 = 平移时间轴（方向与鼠标拖拽同向；竖向仍然归缩放）', async ({ page }) => {
+    const start = await snapshot(page);
+    const at = await paneCenter(page);
+    const swipe = async (deltaX: number, times: number) => {
+      await page.mouse.move(at.x, at.y);
+      for (let i = 0; i < times; i++) {
+        await page.mouse.wheel(deltaX, 0);
+        await page.waitForTimeout(30);
+      }
+      await page.waitForTimeout(300);
+      return snapshot(page);
+    };
+
+    // ① 横向（deltaX < 0 = 向右滚 = 内容右移）：往老数据走 —— 根数不变、首根下标变小、退出跟盘
+    const older = await swipe(-40, 8);
+    expect(older.panes.price.n, '横向双指不该缩放（窗口根数必须不变）').toBe(start.panes.price.n);
+    expect(older.left, 'deltaX < 0 要往老数据走').toBeLessThan(start.left);
+    expect(older.follow, '手动平移之后要退出跟盘').toBe(false);
+
+    // ② 反向：同一档像素要原路走回新数据 —— 方向不能只有一半是对的
+    const newer = await swipe(40, 8);
+    expect(newer.panes.price.n, '横向双指仍然不是缩放').toBe(start.panes.price.n);
+    expect(newer.left, 'deltaX > 0 要往新数据走').toBeGreaterThan(older.left);
+
+    // ③ 竖向（deltaY 为主）：照旧是缩放 —— 这一笔不能被横向那条抢走
+    await page.mouse.move(at.x, at.y);
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.wheel(0, -120);
+      await page.waitForTimeout(30);
+    }
+    await page.waitForTimeout(300);
+    const zoomed = await snapshot(page);
+    expect(zoomed.panes.price.n, '竖向双指仍然是缩放').toBeLessThan(newer.panes.price.n);
+  });
+
+  test('武装画线工具时，横向双指仍然只平移（滚轮不归画线层管）', async ({ page }) => {
+    const start = await snapshot(page);
+    const at = await paneCenter(page);
+
+    // 武装画线工具：画线层只用 pointer 事件，滚轮**不该**被它接管
+    await page.click('#draw-bar [data-tool="trend"]');
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => (window as any).__page.drawing.mode()), '画线工具要先真的武装上').toBe('trend');
+
+    await page.mouse.move(at.x, at.y);
+    for (let i = 0; i < 8; i++) {
+      await page.mouse.wheel(-40, 0);
+      await page.waitForTimeout(30);
+    }
+    await page.waitForTimeout(300);
+    const panned = await snapshot(page);
+    expect(panned.panes.price.n, '武装状态下横向双指也不该缩放（根数必须不变）').toBe(start.panes.price.n);
+    expect(panned.left, '武装状态下横向双指照样要平移').toBeLessThan(start.left);
+
+    // 竖向也照旧归引擎缩放 —— 滚轮没被画线层整条吃掉
+    await page.mouse.move(at.x, at.y);
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.wheel(0, -120);
+      await page.waitForTimeout(30);
+    }
+    await page.waitForTimeout(300);
+    expect((await snapshot(page)).panes.price.n, '武装状态下竖向仍然是缩放').toBeLessThan(panned.panes.price.n);
+  });
+
   test('底部时间轴上双击：重置时间轴（默认根数 + 回到最新）', async ({ page }) => {
     const start = await snapshot(page);
     await wheel(page, 8, -120);
@@ -829,10 +893,16 @@ test.describe('K 线终端示例页', () => {
         indicatorTop: parseFloat((document.querySelector('.pane-title[data-pane="indicator"]') as HTMLElement | null)?.style.top || ''),
       };
     });
-    expect(state.ohlc).toContain('SYN/USDT');
+    // 抬头**不再重复**交易对与周期（那两样在抬头行与工具条上已经有了，对齐合约盘面的分法）
+    expect(state.ohlc, '抬头不重复交易对').not.toContain('SYN/USDT');
     expect(state.ohlc, '抬头有开高低收的数').toMatch(/开 [\d,]+\.\d{2}/);
+    // 字段顺序：时间在最前 → 开高低收 → 涨跌幅 → 振幅
+    expect(state.ohlc, '时间在最前').toMatch(/^[\d/:-\s]+\s*开 /);
+    // 涨跌幅是**带符号**的（`+0.02%` / `-1.05%`），振幅恒正不带符号
+    expect(state.ohlc, '抬头有涨跌幅与振幅').toMatch(/涨跌幅 ?[+-]?[\d.]+%/);
+    expect(state.ohlc, '抬头有振幅').toMatch(/振幅 ?[\d.]+%/);
     // 图例由若干 span 拼成（间距走 CSS，文本里不带空格）
-    expect(state.volumeParts[0]).toBe('Vol');
+    expect(state.volumeParts[0]).toBe('Vol(SYN)');
     expect(state.volumeParts[1]).toMatch(/^[\d.]+[KMB]?$/);
     expect(state.indicatorParts[0]).toBe('MACD');
     expect(state.indicatorParts[1]).toBe('12 26 9');
@@ -875,13 +945,14 @@ test.describe('K 线终端示例页', () => {
       expect(item.title, `${item.menu} 有悬停提示`).toBeTruthy();
     }
     // 五个菜单里只有「周期」带文字（周期本身是文字信息）；收藏那一排是另外几个自定义项
-    expect(start.filter((item) => item.text).map((item) => item.text)).toEqual(['5m']);
+    // 周期那一栏的文字与下拉、收藏按钮同一套（中文是 `5分钟`，不再是 `5m`）
+    expect(start.filter((item) => item.text).map((item) => item.text)).toEqual(['5分钟']);
     expect(
       await page.evaluate(() =>
         Array.from(document.querySelectorAll('.ice-toolbar [data-item^="fav:"]')).map((node) => (node.textContent || '').trim())
       ),
       '收藏的周期就是那一排自定义项'
-    ).toEqual(['1m', '5m', '15m', '1H', '4H', '1D']);
+    ).toEqual(['1秒', '15分钟', '1小时', '4小时', '1天', '1周']);
     // 按菜单名取，别按下标（列表随时会插新图标）
     const byMenu = (items: Array<{ menu: string | null }>, name: string) => items.find((item) => item.menu === name)!;
     // 指标默认开着 MA → 图标上带状态点；还没武装画线工具 → 不点
@@ -892,15 +963,18 @@ test.describe('K 线终端示例页', () => {
     // 占带：工具条在 pane 栈顶部那一条，画布从它下面开始（不悬浮、不盖住最上面那几根 K 线）
     const band = await page.evaluate(() => {
       const host = document.getElementById('panes')!;
-      const bar = host.querySelector('.ice-toolbar') as HTMLElement;
+      // 「带」是页面那一行 `.chart-band`（里面装着库工具条 + 视图切换）—— 库组件的内部结构页面不碰
+      const bar = host.querySelector('.chart-band') as HTMLElement;
       const canvas = (window as any).__page.stack.chartOf('price').ice.canvasEl as HTMLCanvasElement;
       return {
         first: host.firstElementChild === bar,
+        hasToolbar: !!bar.querySelector('.ice-toolbar'),
         barBottom: bar.getBoundingClientRect().bottom,
         canvasTop: canvas.getBoundingClientRect().top,
       };
     });
     expect(band.first, '带占在容器顶部').toBe(true);
+    expect(band.hasToolbar, '库里那条工具条在带里').toBe(true);
     expect(band.barBottom, '带在画布上方').toBeLessThanOrEqual(band.canvasTop + 1);
 
     await page.click('.ice-toolbar [data-item="indicators"] .ice-toolbar-btn');
@@ -927,7 +1001,8 @@ test.describe('K 线终端示例页', () => {
     // 周期：图标按钮上的文字跟着走，收藏项照旧一键切换
     await page.click('.ice-toolbar [data-item="fav:15m"] .ice-toolbar-btn');
     await page.waitForTimeout(300);
-    expect(await page.evaluate(() => document.querySelector('.ice-toolbar [data-item="intervals"] .lbl')!.textContent)).toBe('15m');
+    // 触发器跟着当前周期走，且用的是**显示名**（`15分钟`），不是 key（`15m`）
+    expect(await page.evaluate(() => document.querySelector('.ice-toolbar [data-item="intervals"] .lbl')!.textContent)).toBe('15分钟');
     expect(await page.evaluate(() => (window as any).__page.intervalKey)).toBe('15m');
   });
 
@@ -1056,6 +1131,46 @@ test.describe('K 线终端示例页', () => {
     expect(await page.evaluate(() => document.querySelectorAll('.draw-tool.on').length)).toBe(0);
   });
 
+  test('画线图标条压在绘图区左侧那段留白上：两者之间不留空档，时间标签也不被裁', async ({ page }) => {
+    const r = await page.evaluate(() => {
+      const pg = (window as any).__page;
+      const bar = document.getElementById('draw-bar')!.getBoundingClientRect();
+      const price = pg.stack.chartOf('price');
+      const priceCanvas = price.ice.canvasEl as HTMLCanvasElement;
+      const priceRect = priceCanvas.getBoundingClientRect();
+      const pricePlot = price.layout.plot;
+      // 时间标签画在**最下面那块** pane 上（上面两块 show:false，但绘图区照样对齐）
+      const bottom = pg.stack.chartOf('indicator');
+      const canvas = bottom.ice.canvasEl as HTMLCanvasElement;
+      const rect = canvas.getBoundingClientRect();
+      const ctx = canvas.getContext('2d')!;
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const dpr = canvas.width / rect.width;
+      const plot = bottom.layout.plot;
+      const y0 = Math.round((plot.y + plot.height) * dpr);
+      let firstInk = canvas.width;
+      for (let x = 0; x < canvas.width; x++) {
+        let n = 0;
+        for (let y = y0; y < canvas.height; y++) if (data[(y * canvas.width + x) * 4 + 3] > 10) n++;
+        if (n > 1) {
+          firstInk = x;
+          break;
+        }
+      }
+      return {
+        barRight: bar.right,
+        plotLeft: priceRect.left + pricePlot.x,
+        firstLabelCss: firstInk / dpr,
+        plotInset: plot.x,
+      };
+    });
+    // 留白是给首末 x 标签探出用的（引擎按标签半宽兜底），本来就空 —— 工具条正好压在上面
+    expect(Math.abs(r.barRight - r.plotLeft), '工具条右缘要落在绘图区左缘（不留空档）').toBeLessThanOrEqual(1);
+    // 但**不能把标签裁掉**：那段留白被压住了，标签的左半截落在画布内才算对
+    expect(r.plotInset, '绘图区左内缩要够放首标签的半截').toBeGreaterThan(0);
+    expect(r.firstLabelCss, '首标签左缘不能跑到画布外（被裁）').toBeGreaterThanOrEqual(0);
+  });
+
   test('磁吸 / 均量线 / 会话分隔线三个开关都真的生效', async ({ page }) => {
     await page.click('#btn-toggle');
     await page.waitForTimeout(200);
@@ -1181,6 +1296,10 @@ test.describe('K 线终端示例页', () => {
         buy: document.getElementById('o-buy')!.textContent,
         positionsTab: document.querySelector('[data-i18n="tab.positions"]')!.textContent,
         levels: document.getElementById('b-levels')!.textContent,
+        // 盘口三态视图是**图标**：文字进 title / aria-label，本体没有文字
+        bookViewTitles: Array.from(document.querySelectorAll('.book-tools button')).map((node) => node.getAttribute('title')),
+        bookViewText: Array.from(document.querySelectorAll('.book-tools button')).map((node) => node.textContent!.trim()).join(''),
+        bookViewAria: Array.from(document.querySelectorAll('.book-tools button')).map((node) => node.getAttribute('aria-label')),
         drawTitle: document.querySelector('.draw-tool')!.getAttribute('title'),
         intervalLabel: (window as any).__page.intervalLabel('5m'),
       }));
@@ -1191,8 +1310,11 @@ test.describe('K 线终端示例页', () => {
     expect(zh.mark).toBe('标记价格');
     expect(zh.buy).toBe('买入 / 做多');
     expect(zh.levels).toBe('10 档');
+    expect(zh.bookViewText, '盘口三态视图是图标，按钮本体不该有文字').toBe('');
+    expect(zh.bookViewTitles, '图标的中文名走 title 悬停可见').toEqual(['双向', '仅买', '仅卖']);
+    expect(zh.bookViewAria, '无障碍名与 title 同源').toEqual(['双向', '仅买', '仅卖']);
     expect(zh.drawTitle).toBe('趋势线');
-    expect(zh.intervalLabel).toBe('5 分钟');
+    expect(zh.intervalLabel).toBe('5分钟');
 
     await pickToolbar(page, 'display', 'data-lang', 'en');
     await page.waitForTimeout(600);
@@ -1205,6 +1327,7 @@ test.describe('K 线终端示例页', () => {
     expect(en.buy).toBe('Buy / Long');
     expect(en.positionsTab).toBe('Positions');
     expect(en.levels, '页面：动态拼的档数').toBe('10 levels');
+    expect(en.bookViewTitles, '页面：盘口视图图标的提示也要换').toEqual(['Both', 'Bids', 'Asks']);
     expect(en.drawTitle).toBe('Trend line');
     expect(en.intervalLabel).toBe('5m');
 
@@ -1335,13 +1458,16 @@ test.describe('K 线终端示例页', () => {
         keys: pg.feed.keys().length,
         chip: document.getElementById('s-feed')!.textContent,
         levels: pg.feed.data(pg.depthKey).book().bids.length,
+        depth: pg.constructor.BOOK_DEPTH,
         seq: pg.feed.data(pg.depthKey).book().seq,
       };
     });
     expect(after.subs.sort(), '重连后四条订阅都重放了').toEqual(['depth', 'kline', 'positions', 'trade']);
     expect(after.keys).toBe(4);
     expect(after.chip).toContain('已连接');
-    expect(after.levels, '重连后盘口立刻回满十档（订阅即回快照）').toBe(10);
+    // 盯的是「订阅即回快照」：簿子必须被填满。注意**存储深度 ≠ 显示档数** ——
+    // 存储要留原始档位（聚合精度是在它上面做的），盘口只显示十档。
+    expect(after.levels, '重连后簿子立刻回满（订阅即回快照）').toBe(after.depth);
 
     // 链路真的活了：深度 store 的序列号还在往前走（只有客户端收到并应用了才会动）
     await page.waitForTimeout(1500);
@@ -1413,6 +1539,7 @@ test.describe('K 线终端示例页', () => {
         seq: book.seq,
         hint: document.getElementById('s-hint')!.textContent,
         levels: book.bids.length,
+        depth: pg.constructor.BOOK_DEPTH,
         bid: book.bids[0].price,
         ask: book.asks[0].price,
       };
@@ -1422,7 +1549,7 @@ test.describe('K 线终端示例页', () => {
     expect(resyncCount, '链路健康计数 +1，显示在行情那一格').toBeGreaterThanOrEqual(result.resyncs + 1);
     expect(result.after, '应用重取了快照（网关又发了一条）').toBeGreaterThan(result.before + 2);
     expect(result.seq, 'store 认下了新快照').toBeGreaterThan(result.before + 2);
-    expect(result.levels, '重取后仍是完整十档').toBe(10);
+    expect(result.levels, '重取后 store 仍留满原始档位（聚合精度要用它）').toBe(result.depth);
     expect(result.bid, '买一必须低于卖一（只 upsert 不删除就会穿价）').toBeLessThan(result.ask);
     // 链路自己的事不抢脚注那一行（那儿是手势 / 下单反馈的位置）
     expect(result.hint, '内部链路事件不写 setHint').not.toContain('跳号');
@@ -1437,13 +1564,15 @@ test.describe('K 线终端示例页', () => {
         keys: pg.feed.keys().slice().sort(),
         bids: pg.bookData.bids.length,
         asks: pg.bookData.asks.length,
+        depth: pg.constructor.BOOK_DEPTH,
         trades: pg.feed.data(pg.tradeKey).list.length,
         positions: pg.feed.data(pg.positionsKey).list().length,
         rows: document.querySelectorAll('#positions tr').length,
       };
     });
     expect(before.keys).toEqual(['depth:SYNUSDT', 'kline:SYNUSDT:5m', 'positions:account', 'trade:SYNUSDT']);
-    expect([before.bids, before.asks], '盘口来自深度 store').toEqual([10, 10]);
+    // 应用把**原始档位**整份交给盘口组件（并成十档是组件的事），所以这里是存储深度、不是 10
+    expect([before.bids, before.asks], '盘口数据来自深度 store').toEqual([before.depth, before.depth]);
     expect(before.trades, '成交来自页面自己写的那条 topic').toBeGreaterThan(0);
     expect(before.positions).toBe(0);
     expect(before.rows, '没有仓位时只有那条「暂无持仓」').toBe(1);
@@ -1462,5 +1591,128 @@ test.describe('K 线终端示例页', () => {
     expect(after.store[0].side).toBe('long');
     expect(after.store[0].entryPrice).toBeGreaterThan(0);
     expect(after.row, '持仓表画的是 store 里的那一笔').toContain('多');
+  });
+
+  test('盘口：深度条与「合计」同源（从中间价往外单调变长），聚合到任何步长都仍是十档', async ({ page }) => {
+    await page.waitForFunction(() => (window as any).__page.feedState === 'open');
+    await page.waitForTimeout(300);
+
+    const readBook = () =>
+      page.evaluate(() => {
+        const side = (name: string) =>
+          Array.from(document.querySelectorAll(`.ice-book-side[data-side="${name}"] .ice-book-row`))
+            .filter((row) => (row as HTMLElement).style.display !== 'none')
+            .map((row) => ({
+              total: Number((row.querySelector('.ice-book-tt')!.textContent || '0').replace(/,/g, '')),
+              width: Number(((row.querySelector('.ice-book-depth') as HTMLElement).style.width || '0').replace('%', '')),
+            }));
+        return { asks: side('ask'), bids: side('bid') };
+      });
+
+    const book = await readBook();
+    expect([book.asks.length, book.bids.length], '盘口默认每侧十档').toEqual([10, 10]);
+    /**
+     * 核心回归：条的宽度 = 本行「合计」÷ **两侧**合计的最大值。
+     *
+     * 两个方向都要守住：① 旧实现按**单档量**归一，会画出「最优价那一档比最远档还长」；
+     * ② 中间那版按**每侧各自**归一，会把「买卖失衡」抹平成两侧各有一条满格 ——
+     * 分母必须两侧共用（对着真实盘口逐行实测过）。
+     */
+    const widthsOf = (snap: { asks: { width: number }[]; bids: { width: number }[] }) =>
+      [...snap.asks, ...snap.bids].map((row) => row.width);
+    const depthBase = Math.max(book.asks[0].total, book.bids[book.bids.length - 1].total);
+    for (const row of [...book.asks, ...book.bids]) {
+      expect(Math.abs(row.width - (row.total / depthBase) * 100), '深度条要与该行「合计」同比').toBeLessThanOrEqual(2);
+    }
+    expect(Math.max(...widthsOf(book)), '两侧加起来最厚的那一档才是满格').toBe(100);
+
+    // 聚合精度：每个步长都必须还是十档。源簿只留十档时，聚到 5 / 10 会塌成 2~3 行
+    // （看上去像组件坏了，其实是应用侧把原始档位提前截断了 —— 实测踩过）。
+    for (const step of ['1', '5', '10']) {
+      await page.selectOption('#b-step', step);
+      await page.waitForTimeout(400);
+      const aggregated = await readBook();
+      expect([aggregated.asks.length, aggregated.bids.length], `聚合步长 ${step} 时仍要满十档`).toEqual([10, 10]);
+      expect(Math.max(...widthsOf(aggregated)), `聚合步长 ${step} 时仍有满格的一档`).toBe(100);
+    }
+    await page.selectOption('#b-step', '0');
+  });
+
+  test('盘口买卖对称：两侧完整档数相同、内容不溢出容器；单侧视图吃满高度', async ({ page }) => {
+    const read = () =>
+      page.evaluate(() => {
+        const host = document.getElementById('order-book')!;
+        const sides = Array.from(host.querySelectorAll<HTMLElement>('.ice-book-side'));
+        const fullRows = (side: HTMLElement) => {
+          const sideRect = side.getBoundingClientRect();
+          return Array.from(side.querySelectorAll<HTMLElement>('.ice-book-row'))
+            .filter((row) => row.style.display !== 'none')
+            .filter((row) => {
+              const box = row.getBoundingClientRect();
+              return box.top >= sideRect.top - 0.5 && box.bottom <= sideRect.bottom + 0.5;
+            }).length;
+        };
+        const heightOf = (el: Element | null) => (el ? (el as HTMLElement).getBoundingClientRect().height : 0);
+        return {
+          heights: sides.map((el) => el.style.height),
+          full: sides.map((el) => (el.style.display === 'none' ? null : fullRows(el))),
+          content:
+            heightOf(host.querySelector('.ice-book-head')) +
+            heightOf(host.querySelector('.ice-book-mid')) +
+            sides.reduce((sum, el) => sum + heightOf(el), 0),
+          host: host.clientHeight,
+        };
+      });
+
+    const both = await read();
+    // 改前是「十档卖盘先排满、买盘只剩 3 档」——买卖必须对称，且两侧都是整数行（不许留半行）
+    expect(both.full[0], '双向视图两侧完整档数要相同').toBe(both.full[1]);
+    expect(both.full[0]!, '两个方向都得真的排上档').toBeGreaterThan(1);
+    expect(both.content, '内容不许溢出盘口容器（溢出会让买盘被容器再裁一刀）').toBeLessThanOrEqual(both.host + 1);
+
+    // 单侧视图：可见的那一侧吃满高度，十档全给（改前因为取样取到被隐藏的行，高度根本不更新）
+    await page.click('.book-tools [data-book-view="bids"]');
+    await page.waitForTimeout(400);
+    const bids = await read();
+    expect(bids.full[1], '仅买时买盘要吃满高度').toBeGreaterThan(both.full[1]!);
+    expect(bids.content, '单侧视图同样不许溢出').toBeLessThanOrEqual(bids.host + 1);
+    await page.click('.book-tools [data-book-view="both"]');
+  });
+
+  test('图表视图切换：基本版 ↔ 深度图（副图收起、深度图吃满高度、切回不重建）', async ({ page }) => {
+    const read = () =>
+      page.evaluate(() => {
+        const pg = (window as any).__page;
+        const ids = ['price', 'volume', 'indicator', 'depth'];
+        const depth = pg.stack.chartOf('depth');
+        return {
+          view: pg.chartView,
+          visible: ids.filter((id) => pg.stack.isPaneVisible(id)),
+          priceHeight: Math.round(pg.stack.holderOf('price').getBoundingClientRect().height),
+          depthHeight: Math.round(pg.stack.holderOf('depth').getBoundingClientRect().height),
+          xType: depth.option.xAxis && depth.option.xAxis.type,
+          depthPoints: (depth.option.series || []).reduce((sum: number, s: any) => sum + ((s.data || []).length), 0),
+        };
+      });
+
+    const basic = await read();
+    expect(basic.visible, '默认是基本版：K 线 + 量 + 指标').toEqual(['price', 'volume', 'indicator']);
+    expect(basic.depthHeight, '深度那块默认收起').toBe(0);
+
+    await page.click('#view-switch [data-view="depth"]');
+    await page.waitForTimeout(900);
+    const depth = await read();
+    expect(depth.visible, '深度图里副图全收起').toEqual(['depth']);
+    // 深度图的横轴是**价格（数值轴）**，纵轴是累计量 —— 这也是它必须独立成一块 pane 的原因：
+    // 主图是 primary，option 会被 toTradingOption 套上 K 线的量程与类目轴（实测画出来全空）
+    expect(depth.xType).toBe('linear');
+    expect(depth.depthPoints, '买 / 卖两条面积都拿到数据').toBeGreaterThan(100);
+    expect(depth.depthHeight, '深度图吃满整块（比基本版里的主图高）').toBeGreaterThan(basic.priceHeight);
+
+    await page.click('#view-switch [data-view="basic"]');
+    await page.waitForTimeout(900);
+    const back = await read();
+    expect(back.visible, '切回来三块都还在').toEqual(['price', 'volume', 'indicator']);
+    expect(back.priceHeight, '主图高度回到原样 —— 说明是藏/显，不是重建 pane 栈').toBe(basic.priceHeight);
   });
 });

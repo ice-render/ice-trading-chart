@@ -60,3 +60,16 @@ export function formatPct(value: number): string {
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
   return `${sign}${trim(Math.abs(value), 2)}%`;
 }
+
+/**
+ * **定宽**百分比：固定两位小数（`1.2` → `1.20`）。
+ *
+ * 与 `formatPct` 只差一处：**不去尾随零**。盘面里涨跌幅 / 振幅这类每几百毫秒刷一次的读数要定宽 ——
+ * `1.2%` 与 `1.20%` 之间来回跳会让整行跟着抖（等宽字体也救不了宽度差）。
+ * `signed` 控制正数要不要带 `+`：**振幅是恒正量，不该带符号**。
+ */
+export function formatPctFixed(value: number, signed = true): string {
+  if (!isFinite(value)) return '-';
+  const sign = value < 0 ? '-' : signed && value > 0 ? '+' : '';
+  return `${sign}${Math.abs(value).toFixed(2)}%`;
+}
