@@ -58,6 +58,9 @@ export interface TerminalMessages {
     dif: string;
     dea: string;
     rsi: (period: number) => string;
+    /** 深度图两条面积的序列名（图例可见）。 */
+    depthBid: string;
+    depthAsk: string;
   };
 }
 
@@ -85,13 +88,16 @@ export const ZH_TERMINAL_MESSAGES: TerminalMessages = {
     ],
   },
   indicators: {
-    ma: (period) => `MA${period}`,
-    ema: (period) => `EMA${period}`,
+    // 与合约盘面的图例一致：均线写 `MA(7)` 而不是 `MA7`（括号是主流写法，和 `BOLL(20)` 同款）
+    ma: (period) => `MA(${period})`,
+    ema: (period) => `EMA(${period})`,
     boll: (period) => `BOLL(${period})`,
     macd: 'MACD',
     dif: 'DIF',
     dea: 'DEA',
     rsi: (period) => `RSI${period}`,
+    depthBid: '买盘深度',
+    depthAsk: '卖盘深度',
   },
 };
 
@@ -119,13 +125,15 @@ export const EN_TERMINAL_MESSAGES: TerminalMessages = {
     ],
   },
   indicators: {
-    ma: (period) => `MA${period}`,
-    ema: (period) => `EMA${period}`,
+    ma: (period) => `MA(${period})`,
+    ema: (period) => `EMA(${period})`,
     boll: (period) => `BOLL(${period})`,
     macd: 'MACD',
     dif: 'DIF',
     dea: 'DEA',
     rsi: (period) => `RSI${period}`,
+    depthBid: 'Bid depth',
+    depthAsk: 'Ask depth',
   },
 };
 

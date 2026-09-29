@@ -171,12 +171,18 @@ const STYLE = `
 .ice-book-sz { opacity: 0.78; }
 .ice-book-tt { opacity: 0.92; }
 .ice-book-mid {
-  display: flex; align-items: baseline; gap: 8px; padding: 4px 10px;
+  display: flex; align-items: center; gap: 6px; padding: 4px 10px;
   border-top: 1px solid var(--ice-book-line, rgba(255, 255, 255, 0.08));
   border-bottom: 1px solid var(--ice-book-line, rgba(255, 255, 255, 0.08));
 }
-.ice-book-mid b { font-size: 17px; font-weight: 600; }
-.ice-book-mid span { font-size: 10px; opacity: 0.6; }
+.ice-book-mid b { font-size: 20px; font-weight: 600; }
+/* 方向箭头：向下为基准形状，向上时整体转 180°；方向不明（与参照价相等）时整块隐藏 */
+.ice-book-mid-arrow { display: inline-flex; flex: 0 0 auto; width: 14px; height: 14px; }
+.ice-book-mid-arrow svg { display: block; width: 14px; height: 14px; }
+.ice-book-mid-arrow.up { transform: rotate(180deg); }
+.ice-book-mid-arrow.flat { display: none; }
+/* 参照价（上一笔）：暗一档、小一号，位置紧跟在箭头后面 */
+.ice-book-mid-prev { font-size: 12px; opacity: 0.55; }
 .ice-book-empty { padding: 6px 10px; opacity: 0.55; }
 `;
 
@@ -281,8 +287,20 @@ export function createOrderBook(container: HTMLElement, options: OrderBookOption
   const midRow = document.createElement('div');
   midRow.className = 'ice-book-mid';
   const midPrice = document.createElement('b');
-  const midMeta = document.createElement('span');
-  midRow.append(midPrice, midMeta);
+  /**
+   * 方向箭头：形状自绘（向下为基准），向上时用 CSS 转 180°，方向不明时整块隐藏。
+   * 颜色吃 `currentColor`，由 update 里跟价格一起写（见那里的 `midInk`）。
+   */
+  const midArrow = document.createElement('span');
+  midArrow.className = 'ice-book-mid-arrow flat';
+  midArrow.innerHTML =
+    '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+    'stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M8 3v9.4"></path><path d="M4.6 9.2 8 12.6l3.4-3.4"></path></svg>';
+  /** 参照价（灰）：**上一次** update 的中间价，最新价与它比出方向与颜色。 */
+  const midPrev = document.createElement('span');
+  midPrev.className = 'ice-book-mid-prev';
+  midRow.append(midPrice, midArrow, midPrev);
   const bidSide = document.createElement('div');
   bidSide.className = 'ice-book-side';
   bidSide.dataset.side = 'bid';
@@ -329,19 +347,28 @@ export function createOrderBook(container: HTMLElement, options: OrderBookOption
   };
   paintView();
   let lastMid: number | null = null;
+  /**
+   * 参照价：**上一个不同的**中间价 —— 就是中间行右边那个灰字，最新价与它比出方向与颜色。
+   *
+   * 为什么不直接用 `lastMid`：真实行情（以及示例页一个 tick 内推两次盘口）会**重复推送同一价位**。
+   * 只留一个「上一次的价」的话，第二笔就把参照价推成了它自己 → 方向恒为中性、箭头永远不出现
+   * （实测踩到）。所以参照价只在**显示值真的变了**的时候才前移成上一笔。
+   */
+  let refMid: number | null = null;
+  /** 上一次 update 的**显示值**（格式化之后），用来识别「这一笔真的换价了」。 */
+  let lastShown: string | null = null;
   let lastSpread: number | null = null;
   let signature = '';
 
-  const paintSide = (rows: Row[], levelsData: OrderBookLevel[], side: 'ask' | 'bid', maxSize: number) => {
+  const paintSide = (
+    rows: Row[],
+    levelsData: OrderBookLevel[],
+    side: 'ask' | 'bid',
+    totals: number[],
+    depthBase: number
+  ) => {
     // 卖盘 = 跌色、买盘 = 涨色（合约盘面的通行口径：卖盘偏向下跌的那一侧）
     const color = side === 'ask' ? downColor : upColor;
-    // 「合计」从**最优价**往外累加：`levelsData[0]` 就是最优价
-    const totals: number[] = [];
-    let running = 0;
-    for (const level of levelsData) {
-      running += isFinite(level.size) ? level.size : 0;
-      totals.push(running);
-    }
     for (let i = 0; i < rows.length; i += 1) {
       // 卖盘倒序：数组尾部（最优价）贴着中间价
       const level = side === 'ask' ? levelsData[levelsData.length - 1 - i] : levelsData[i];
@@ -358,8 +385,10 @@ export function createOrderBook(container: HTMLElement, options: OrderBookOption
       row.size.textContent = sizeFormat(level.size);
       // 行 i 对应 `levelsData` 的哪一项：卖盘倒着来，买盘顺着来
       const levelIndex = side === 'ask' ? levelsData.length - 1 - i : i;
-      row.total.textContent = sizeFormat(totals[levelIndex]);
-      row.depth.style.width = showDepth ? `${Math.max(2, Math.round((level.size / maxSize) * 100))}%` : '0';
+      const cumulative = totals[levelIndex];
+      row.total.textContent = sizeFormat(cumulative);
+      row.depth.style.width =
+        showDepth && depthBase > 0 ? `${Math.max(2, Math.round((cumulative / depthBase) * 100))}%` : '0';
       row.depth.style.background = withAlpha(color, 0.13);
     }
   };
@@ -374,6 +403,32 @@ export function createOrderBook(container: HTMLElement, options: OrderBookOption
     const resolvedMid = mid !== undefined ? mid : bestAsk !== null && bestBid !== null ? (bestAsk + bestBid) / 2 : bestAsk !== null ? bestAsk : bestBid;
     const spread = bestAsk !== null && bestBid !== null ? bestAsk - bestBid : null;
 
+    const shownMid = resolvedMid === null || resolvedMid === undefined ? null : priceFormat(resolvedMid);
+    /**
+     * 参照价前移**必须在算方向之前**：这一笔如果换了价，参照价就应该是「上一笔」（`lastMid`），
+     * 而不是再等一轮 —— 顺序反了方向永远慢一拍（第二次 update 会算成中性，实测踩到）。
+     * 只在**显示值真的变了**时才前移：同一价位连着来两笔不能把参照价抹成它自己。
+     */
+    if (lastShown !== null && shownMid !== null && shownMid !== lastShown && lastMid !== null) {
+      refMid = lastMid;
+    }
+    /**
+     * 方向 = 最新价 vs **参照价**，按**显示出来的值**判相等。
+     *
+     * 反例（实测踩到）：行情源给的是连续值（示例页的随机游走就是），价位只动了 0.003 却跨过了
+     * 两位小数的边界 —— 按原始值判会让箭头在**两个一模一样的数字**之间翻红翻绿。真实行情里
+     * 价格本来就落在 tick 网格上，两种判法一致；这里用格式化后的相等性排除那类亚刻度抖动，
+     * 方向本身仍按原始值比较（不用字符串比大小，长度不同会错）。
+     */
+    const prevMid = refMid;
+    const shownPrev = prevMid === null ? null : priceFormat(prevMid);
+    const dir =
+      prevMid === null || resolvedMid === null || resolvedMid === undefined || shownMid === null || shownMid === shownPrev
+        ? 0
+        : resolvedMid > prevMid
+          ? 1
+          : -1;
+
     const next = [
       updated(asks),
       updated(bids),
@@ -382,24 +437,51 @@ export function createOrderBook(container: HTMLElement, options: OrderBookOption
       upColor,
       downColor,
       updateOptions.midColor || '',
+      // 方向也进签名：真实行情里「同一价位连着来两笔」很常见，方向要从涨/跌变回中性，
+      // 不把它算进签名就会被「数据没变」去重掉，箭头永远停在上一笔的方向上
+      String(dir),
       view,
       String(priceStep),
       priceFormat(1),
     ].join('|');
     const changed = next !== signature;
     signature = next;
+    // 参照价已经在本函数更早处前移过（见那段注释），这里只推进「当前价」与「上次显示值」
     lastMid = resolvedMid === undefined ? null : resolvedMid;
+    if (shownMid !== null) lastShown = shownMid;
     lastSpread = spread;
     if (!changed) return;
 
-    let maxSize = 0.001;
-    for (const level of asks.concat(bids)) if (isFinite(level.size) && level.size > maxSize) maxSize = level.size;
-
-    paintSide(askRows, asks, 'ask', maxSize);
-    paintSide(bidRows, bids, 'bid', maxSize);
+    /**
+     * 深度条：**宽度 = 本行「合计」÷ 两侧合计的最大值**。
+     *
+     * 为什么必须是累计、而不是单档量：背景条表达的是「从中间价数到这一档、一共有多少量」，
+     * 所以它必须与同一行的「合计」列**同源**，并且从中间价往外**单调变长**。早期实现按单档量
+     * 画（`level.size / 两侧最大单档量`），会画出「最优价那一档比最远档还长」这种任何交易所都
+     * 看不到的画面，还与它背后那一列「合计」自相矛盾（条说 100%、数字说 8.95）。
+     *
+     * 分母为什么是**两侧共用**而不是每侧各自：这是对着真实盘口实测出来的口径 —— 同一瞬间
+     * 逐行对账，`本行合计 ÷ 两侧合计最大` 与实测条宽**逐项吻合**（3.100÷15.139 = 20.48% ✓、
+     * 10.629÷15.139 = 70.21% ✓、15.139 → 100% ✓）。也就是说**薄的那一侧本来就该显得短**
+     * —— 那正是「一眼看出买卖失衡」的信息。按每侧各自归一会让两侧永远各有一条顶满的条，
+     * 把这个信息抹掉。
+     */
+    const askTotals = cumulativeTotals(asks);
+    const bidTotals = cumulativeTotals(bids);
+    const depthBase = Math.max(
+      askTotals.length ? askTotals[askTotals.length - 1] : 0,
+      bidTotals.length ? bidTotals[bidTotals.length - 1] : 0
+    );
+    paintSide(askRows, asks, 'ask', askTotals, depthBase);
+    paintSide(bidRows, bids, 'bid', bidTotals, depthBase);
     midPrice.textContent = resolvedMid === null || resolvedMid === undefined ? '-' : priceFormat(resolvedMid);
-    midPrice.style.color = updateOptions.midColor || '';
-    midMeta.textContent = spread === null ? '—' : `价差 ${spread.toFixed(2)}`;
+    // 颜色优先级：调用方显式给的 midColor > 由方向推出的涨跌色 > 中性（方向不明就交给主题文字色）
+    const midInk = updateOptions.midColor || (dir > 0 ? upColor : dir < 0 ? downColor : '');
+    midPrice.style.color = midInk;
+    midArrow.style.color = midInk;
+    midArrow.classList.toggle('up', dir > 0);
+    midArrow.classList.toggle('flat', dir === 0);
+    midPrev.textContent = prevMid === null ? '' : priceFormat(prevMid);
   };
 
   const setPalette = (palette: { upColor?: string; downColor?: string }) => {
@@ -453,6 +535,17 @@ export function createOrderBook(container: HTMLElement, options: OrderBookOption
       if (root.parentNode) root.parentNode.removeChild(root);
     },
   };
+}
+
+/** 「合计」列：从**最优价**（`levels[0]`）往外累加，返回逐档的累计量。 */
+function cumulativeTotals(levels: OrderBookLevel[]): number[] {
+  const out: number[] = [];
+  let running = 0;
+  for (const level of levels) {
+    running += isFinite(level.size) ? level.size : 0;
+    out.push(running);
+  }
+  return out;
 }
 
 /** 一行数据的指纹（用于跳过无变化的 DOM 写入）。 */

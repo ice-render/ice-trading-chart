@@ -45,7 +45,8 @@ test.describe('库的工具条（终端示例页）', () => {
 
     const after = await state(page);
     expect(after.interval).toBe('1H');
-    expect(after.周期文字).toBe('1H');
+    // 触发器上的字与收藏按钮同一套（中文 `1小时`），不再是 key（`1H`）
+    expect(after.周期文字).toBe('1小时');
     // 图上有东西、且类目换了（换周期会重新灌数据；只改文字的话这两条会露馅）
     expect(after.domain.length).toBeGreaterThan(2);
     expect(after.domain[0] === before.domain[0] && after.domain.length === before.domain.length).toBe(false);
@@ -95,7 +96,8 @@ test.describe('库的工具条（终端示例页）', () => {
     await open(page);
     const geom = await page.evaluate(() => {
       const host = document.getElementById('panes')!;
-      const bar = host.querySelector('.ice-toolbar') as HTMLElement;
+      // 「带」= 页面那一行 `.chart-band`（库工具条 + 视图切换都在里面）
+      const bar = host.querySelector('.chart-band') as HTMLElement;
       const chart = (window as any).__page.stack.chartOf('price');
       const canvas = chart.ice.canvasEl as HTMLCanvasElement;
       const holder = document.querySelector('[data-pane-id="price"]') as HTMLElement;
@@ -105,6 +107,7 @@ test.describe('库的工具条（终端示例页）', () => {
       );
       return {
         first: host.firstElementChild === bar,
+        hasToolbar: !!bar.querySelector('.ice-toolbar'),
         barHeight: bar.getBoundingClientRect().height,
         barBottom: bar.getBoundingClientRect().bottom,
         canvasTop: canvas.getBoundingClientRect().top,
@@ -114,8 +117,21 @@ test.describe('库的工具条（终端示例页）', () => {
       };
     });
     expect(geom.first, '带在容器顶部').toBe(true);
+    expect(geom.hasToolbar, '库里那条工具条在带里').toBe(true);
     expect(geom.barHeight).toBeGreaterThan(0);
     expect(geom.barBottom, '带在画布上方').toBeLessThanOrEqual(geom.canvasTop + 1);
+    /**
+     * 带的**最左端**和绘图区左侧那段留白是同一块像素，而画线工具条（`z-index: 3`）压在那段留白上 ——
+     * 所以工具条的**第一个按钮必须仍可点**。实测踩到：把「1秒」放到收藏第一位后，它的点击
+     * 被 `#draw-bar` 拦截（带补了与留白等宽的左内边距才对）。这条用 `elementFromPoint` 钉住。
+     */
+    const firstButton = await page.evaluate(() => {
+      const button = document.querySelector('.ice-toolbar [data-item^="fav:"] .ice-toolbar-btn') as HTMLElement;
+      const box = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) as HTMLElement | null;
+      return { ok: !!hit && (hit === button || button.contains(hit)), hit: hit ? hit.className : null };
+    });
+    expect(firstButton.ok, `工具条第一个按钮不能被画线工具条盖住（实际命中 ${firstButton.hit}）`).toBe(true);
     // 图表高度里扣掉了带：三块 pane + 带 + 分隔线 ≈ 容器高
     expect(geom.sum + geom.barHeight).toBeLessThanOrEqual(geom.hostHeight + 3);
   });
@@ -150,15 +166,19 @@ test.describe('库的工具条（终端示例页）', () => {
     const replaced = await page.evaluate(() => {
       const host = document.getElementById('panes')!;
       const bar = host.querySelector('.mini-bar') as HTMLElement;
+      // 自绘条也在页面那一行 `.chart-band` 里（带的位置与「在画布上方」由它保证）
+      const band = host.querySelector('.chart-band') as HTMLElement;
       const canvas = (window as any).__page.stack.chartOf('price').ice.canvasEl as HTMLCanvasElement;
       return {
         lib: host.querySelectorAll('.ice-toolbar').length,
-        first: host.firstElementChild === bar,
+        first: host.firstElementChild === band,
+        inBand: !!band && band.contains(bar),
         above: bar.getBoundingClientRect().bottom <= canvas.getBoundingClientRect().top + 1,
       };
     });
     expect(replaced.lib, '整条替换时不渲染库的那条').toBe(0);
     expect(replaced.first).toBe(true);
+    expect(replaced.inBand, '自绘条装在带里').toBe(true);
     expect(replaced.above).toBe(true);
     await page.click('.mini-bar [data-mini-interval="1H"]');
     await page.waitForTimeout(600);

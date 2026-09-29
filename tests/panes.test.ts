@@ -369,4 +369,50 @@ describe('createPaneStack（真副图）', () => {
     expect(stack.link).toBeNull();
     stack.destroy();
   });
+
+  it('setPaneVisible：隐藏的块不占高度、不参与联动；显示回来能恢复', async () => {
+    const stack = createPaneStack(
+      host,
+      [
+        { id: 'price', primary: true, weight: 2, option: priceOption },
+        {
+          id: 'volume',
+          weight: 1,
+          option: {
+            legend: { show: false },
+            xAxis: { type: 'category' },
+            yAxis: { show: false },
+            series: [{ id: 'v', type: 'bar', data: CANDLES.map((row) => ({ x: row.x, y: row.v })) }],
+          },
+        },
+      ],
+      { height: 400, gap: 10 }
+    );
+    for (const chart of stack.charts) await chart.render();
+    const holder = (id: string) => stack.holderOf(id) as HTMLElement;
+    const heightOf = (id: string) => Number.parseInt(holder(id).style.height, 10);
+    const before = heightOf('price');
+    expect(stack.isPaneVisible('volume')).toBe(true);
+    // 两张可见 → 有联动
+    expect(stack.link).not.toBeNull();
+
+    stack.setPaneVisible('volume', false);
+    expect(stack.isPaneVisible('volume')).toBe(false);
+    expect(holder('volume').style.display).toBe('none');
+    // 隐藏的块把高度让给剩下的那一块
+    expect(heightOf('price')).toBeGreaterThan(before);
+    // 只剩一张可见图 → 联动摘掉（否则域会被写进不该写的那张）
+    expect(stack.link).toBeNull();
+    // 分隔线跟着它自己那一块一起藏
+    expect((host.querySelector('[data-pane-separator="volume"]') as HTMLElement).style.display).toBe('none');
+
+    stack.setPaneVisible('volume', true);
+    expect(stack.isPaneVisible('volume')).toBe(true);
+    expect(holder('volume').style.display).toBe('');
+    // 高度回到两块的分配
+    expect(heightOf('price')).toBe(before);
+    // 显示回来 → 联动恢复
+    expect(stack.link).not.toBeNull();
+    stack.destroy();
+  });
 });

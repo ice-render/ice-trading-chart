@@ -88,8 +88,17 @@
          */
         static WITH_VOLUME = new URLSearchParams(location.search).get('volume') === '1';
         static WITH_MA = new URLSearchParams(location.search).get('ma') === '1';
-        /** 价格轴用「最近多少根」的量程（真实终端也是这么做的：轴跟着一段窗口走）。 */
-        static AXIS_WINDOW = 400;
+        /**
+         * 价格轴用「最近多少根」的量程（真实终端也是这么做的：轴跟着一段窗口走）。
+         *
+         * ⚠️ 这个窗口必须**盖住视窗里真正显示的那一段**。页面把 x 视窗定在
+         * `setDomainFromFractions(0.6, 1)`，即显示最后 **40%** 的类目；原来这里写死 400，
+         * 于是「显示约 4000 根、量程只按最近 400 根钉」—— 随机游走在一万步里会漂出上千点，
+         * 掉在量程外的 K 线被整段裁掉，绘图区左边就空出一大片（实测空过半屏，且随数据漂移
+         * 在左右之间来回跳）。取 45%（略宽于视窗的 40%）留一点余量：宁可量程稍宽，
+         * 也不能比视窗窄 —— 窄一点点就会重新出现被裁掉的空白。
+         */
+        static AXIS_WINDOW = Math.max(400, Math.round(StreamingCandlesPage.WINDOW * 0.45));
         /** 每多少 tick 重钉一次价格轴。 */
         static AXIS_EVERY = 30;
 

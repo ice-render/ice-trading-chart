@@ -127,7 +127,10 @@ export type {
   DrawingLayerOptions,
   DrawingPoint,
 } from './drawing';
-export { DEFAULT_PRICE_PRECISION, formatPct, formatPrice, formatSigned, formatVolume } from './format';
+export { DEFAULT_PRICE_PRECISION, formatPct, formatPctFixed, formatPrice, formatSigned, formatVolume } from './format';
+export { amplitudePct } from './metrics';
+export { createDepthSeries, cumulativeDepth, depthPriceRange } from './depth';
+export type { DepthBook } from './depth';
 export { readOhlc, hasOhlc, CANDLE_FIELDS } from './ohlc';
 export { plotRect, priceToY, yToPrice, categoryToX, xToCategoryIndex } from './project';
 export { createOhlcReadout } from './readout';

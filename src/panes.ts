@@ -143,7 +143,18 @@ export interface PaneStack {
   /** 把每个 pane 的 x 窗口对齐到同一段（数据变化后调用）。 */
   syncDomains(): void;
   destroy(): void;
-  link: ChartLinkHandle | null;
+  /**
+   * 隐藏 / 显示某一块 pane（隐藏的块不参与高度分配，也不参与 x 域联动）。
+   *
+   * 视图切换用（示例页的「基本版 ↔ 深度图」）：比重建整摞 pane 便宜得多 ——
+   * 重建会把缩放窗口与画线一起丢掉。
+   */
+  setPaneVisible(id: string, visible: boolean): void;
+  /** 某一块 pane 当前是否可见（默认都可见）。 */
+  isPaneVisible(id: string): boolean;
+  /** 当前联动句柄（`link: false` 或可见图不足两张时为 `null`）。**换过可见集合后这里会变**，
+   *  所以是取值器而不是快照。 */
+  readonly link: ChartLinkHandle | null;
 }
 
 function composeAxisFormatter(user: AxisOption | undefined, chars: number): (value: unknown) => string {
@@ -368,13 +379,29 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
     };
   };
 
-  const totalWeight = specs.reduce((sum, spec) => sum + Math.max(0.0001, spec.weight === undefined ? 1 : spec.weight), 0);
+  /**
+   * 被隐藏的 pane（`setPaneVisible`）—— 隐藏的块**不参与高度分配、也不参与 x 域联动**。
+   *
+   * 为什么联动也要摘掉：`linkCharts` 是把一组图的 x 窗口互相回写。视图切换后可能只剩一块图
+   * （或者其中一块换了**数值型 x 轴**，见示例页的深度图），把类目域写进数值轴会当场把轴弄坏。
+   */
+  const hiddenPanes = new Set<string>();
+  const isPaneVisible = (id: string) => !hiddenPanes.has(id);
+  const visibleSpecs = () => specs.filter((spec) => isPaneVisible(spec.id));
+  const visibleWeight = () =>
+    visibleSpecs().reduce((sum, spec) => sum + Math.max(0.0001, spec.weight === undefined ? 1 : spec.weight), 0);
+
+  const totalWeight = visibleWeight();
   // 带要在量高度**之前**放进去：它自己占的那几十像素要从容器高度里扣出来
   placeBand(options.toolbar);
   /** 可用的 pane 总高 = 容器高度 − 工具条占带 − 分隔线（每块至少 56px）。 */
-  const usableFrom = (height: number) =>
-    Math.max(specs.length * 56, height - bandHeight() - gap * Math.max(0, specs.length - 1));
+  const usableFrom = (height: number) => {
+    const count = Math.max(1, visibleSpecs().length);
+    return Math.max(count * 56, height - bandHeight() - gap * Math.max(0, count - 1));
+  };
   const usable = usableFrom(options.height || host.clientHeight || 0);
+  /** 每块 pane 的分隔线（挂在它**自己**头上：`index > 0` 才有），隐藏时跟着一起藏。 */
+  const separators = new Map<string, HTMLDivElement>();
 
   specs.forEach((spec, index) => {
     const weight = Math.max(0.0001, spec.weight === undefined ? 1 : spec.weight);
@@ -385,6 +412,7 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
       separator.style.height = `${gap}px`;
       separator.style.background = separatorColor;
       host.appendChild(separator);
+      separators.set(spec.id, separator);
     }
     const holder = document.createElement('div');
     holder.dataset.paneId = spec.id;
@@ -404,14 +432,22 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
   });
 
   const charts = created.map((entry) => entry.chart);
-  const handle = options.link === false || charts.length < 2 ? null : linkCharts(charts, { axis: 'x' });
+  /** 当前**可见**的图（联动与 `syncDomains` 都用这一份，隐藏的块必须排除在外）。 */
+  const visibleCharts = () => created.filter((entry) => isPaneVisible(entry.spec.id)).map((entry) => entry.chart);
+  let handle: ChartLinkHandle | null = null;
+  const relink = () => {
+    if (handle) handle.unlink();
+    const list = visibleCharts();
+    handle = options.link === false || list.length < 2 ? null : linkCharts(list, { axis: 'x' });
+  };
+  relink();
 
   const syncDomains = () => {
-    const source = charts[0];
+    const source = visibleCharts()[0];
     if (!source) return;
     const domain = source.getDomain('x');
     if (!domain || domain.length < 2) return;
-    for (const chart of charts) {
+    for (const chart of visibleCharts()) {
       if (chart === source) continue;
       chart.silent(() => chart.setDomain('x', [domain[0], domain[domain.length - 1]]));
     }
@@ -441,14 +477,53 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
   /** 按「容器高度 − 工具条占带 − 分隔线」给每块 pane 定高，并把画布尺寸同步过去。 */
   const layoutPanes = () => {
     const nextUsable = usableFrom(options.height || host.clientHeight || 0);
+    const total = visibleWeight();
     for (const entry of created) {
+      // 隐藏的块不参与分配（它的 holder 是 display:none，高度留着也不显示）
+      if (!isPaneVisible(entry.spec.id)) continue;
       const weight = Math.max(0.0001, entry.spec.weight === undefined ? 1 : entry.spec.weight);
       const minHeight = entry.spec.minHeight === undefined ? 56 : entry.spec.minHeight;
-      const paneHeight = Math.max(minHeight, Math.round((nextUsable * weight) / totalWeight));
+      const paneHeight = Math.max(minHeight, Math.round((nextUsable * weight) / total));
       entry.holder.style.height = `${paneHeight}px`;
       const width = Math.max(240, Math.round(entry.holder.clientWidth));
       entry.chart.resize(width, paneHeight);
     }
+  };
+
+  /**
+   * 隐藏 / 显示某一块 pane。
+   *
+   * 为什么要有：视图切换这类需求（示例页的「基本版 ↔ 深度图」）要整块换掉图表，
+   * 而重画整个 pane 栈会把**缩放窗口与画线一起丢掉**（AGENTS 里记着这个代价）。
+   *
+   * 做了四件事：① 收起 holder 与**属于它自己**的分隔线；② 按剩下的块重分高度；
+   * ③ **重**建联动（隐藏的块不参与，否则类目域会被写进数值轴）；
+   * ④ 把剩下的块重新求值一遍（`alignAxes` 的档数是按绘图区高度反推的，高度变了必须重算）。
+   */
+  const setPaneVisible = (id: string, visible: boolean) => {
+    const entry = created.find((item) => item.spec.id === id);
+    if (!entry) return;
+    const next = visible !== false;
+    if (isPaneVisible(id) === next) return;
+    if (next) hiddenPanes.delete(id);
+    else hiddenPanes.add(id);
+    entry.holder.style.display = next ? '' : 'none';
+    /**
+     * 收起时把高度也写成 0。
+     *
+     * 为什么要写死：`display:none` 只是不显示，`style.height` 还留着创建时算的那个值 ——
+     * 任何「把所有 [data-pane-id] 的高度加起来 ≈ 容器高」的断言（本仓 e2e 就有一条）
+     * 会因为这块**看不见**的高度而算不平（实测踩到）。写 0 之后 DOM 与事实一致。
+     */
+    if (!next) entry.holder.style.height = '0px';
+    const separator = separators.get(id);
+    if (separator) separator.style.display = next ? '' : 'none';
+    relink();
+    layoutPanes();
+    for (const item of created) {
+      if (isPaneVisible(item.spec.id) && plotHeightOf(item) > 0) applyPane(item);
+    }
+    syncDomains();
   };
 
   /** 换主题：重新解析 token，再按新主题把三块 pane 重新求值 + 应用一遍。 */
@@ -529,9 +604,14 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
     refresh,
     setTheme,
     setPaneOption,
+    setPaneVisible,
+    isPaneVisible,
     setToolbar,
     syncDomains,
     destroy,
-    link: handle,
+    // 取值器：`setPaneVisible` 会重建联动，快照会让 `stack.link` 变成过期的旧句柄
+    get link() {
+      return handle;
+    },
   };
 }

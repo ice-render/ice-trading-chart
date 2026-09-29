@@ -186,7 +186,8 @@ describe('createOverlaySeries（主图叠加）', () => {
     expect(series).toHaveLength(2);
     expect(series[0].type).toBe('line');
     expect(series[0].yAxisIndex).toBe(0);
-    expect(series[0].name).toBe('MA3');
+    // 均线命名与合约盘面一致：`MA(3)` 而不是 `MA3`（图例里显示的也是这个名字）
+    expect(series[0].name).toBe('MA(3)');
     // 预热期保留成 null（不裁）：类目表与 K 线逐项对齐，断点由上游按 NaN 抬笔
     expect(series[0].data.map((row: any) => row.x)).toEqual(['D1', 'D2', 'D3', 'D4']);
     const ys = series[0].data.map((row: any) => row.y);
