@@ -1,6 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.4] - 2026-12-20
+
+### 性能：1M 根实时 + 缩放渲染提速（内核 0.30.22） + 自动量柱跟随 K 线 `appendData`
+
+- 性能剖面结论落地（`plans/perf-profile-1m.md`，配套 `@damoqiongqiu/ice-chart` 0.30.22）：
+  - 缩放到最后 300 根的静态帧（K + 自动量柱 + MA7/25）：15.8–17.5ms → **1.3–1.6ms**；
+  - 实时只对 K 调 `appendData`（nocap）：append 90ms → **~1.2ms**，tick 合计 ~100ms → **~3.8ms**；
+  - K + 量柱 + MA7/25 全对齐同批追加：tick ~116ms → **~4.3ms**；环形稳态 ~12.7ms（首转环 ~390ms 一次性）；
+- **自动量柱跟随 K 线的 `appendData`**：`createTradingChart` 在返回实例上包一层 `appendData`——对带 `id` 的 K 线源追加时，同一批里自动追加 `<id>__volume`（新导出 `buildVolumeItem` / `readCandleX`，与 `buildVolumeSeries` 逐项同规则；`maxPoints` 等选项原样带上）。旧写法在同一个 tick 里再手动推同 x 的 `<id>__volume` 会被识别为重复并忽略；`autoVolume: false` / `volume: false` 不生成量柱、也不跟随；
+- `scripts/profile-1m.mjs` 更新实时场景（只推 K / 同批推 MA / 环形）并输出 CDP 函数级热点；`plans/perf-profile-1m.md` 补「优化后复测」；
+- 门禁：新增 `tests/volume-follow.test.ts`（6 条）；全量 39 套 **419 单测** + **59 e2e** 通过（内核 `verify`：77 套 690 单测通过；内核 e2e 42 条中 `annotation` 存盘逐像素用例为改动前已存在的失败，已在 main 基线复测确认与本次无关）。
 
 ### 性能剖面（1M 根）：测量工具 + 结论
 

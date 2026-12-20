@@ -9,10 +9,10 @@
  *     ② seriesData / createOverlaySeries（对象分配）
  *     ③ 纯 K 线（autoVolume:false，单虚拟系列）建图、缩放 300 根后的同步渲染（正常 / Canvas 落墨打桩）
  *     ④ 终端盘面（K + 自动量柱 + MA7/25）同上
- *     ⑤ 实时跟盘几种写法的 appendData 同步耗时：
- *        - kOnlyNocap     只 append K、不带 maxPoints（自动量柱不跟随 → 派生 xFrom 失效）
- *        - batchNocap     batch 里同时 append K 与量柱、不带 maxPoints
- *        - batchRing      batch 里同时 append K 与量柱、带 maxPoints（原始环）
+ *     ⑤ 实时跟盘几种写法的 appendData 同步耗时（自动量柱会跟随 K 线追加）：
+ *        - kOnlyNocap     只对 K 调用 appendData、不带 maxPoints（量柱自动跟随）
+ *        - allNocap       batch 里同时追加 K 与两条 MA（共享 x 的全部系列一起推）
+ *        - kOnlyRing      带 maxPoints（原始环，两边一起转环）
  *   第二轮（CDP Profiler CPU 采样）：对 appendData / 同步渲染按函数汇总自耗时。
  *
  * 同步渲染：引擎在导入期就把 requestAnimationFrame 抓进 root.requestFrame，
@@ -57,9 +57,6 @@ function makeBar(state) {
   const i = state.count + state.k;
   const base = 100 + Math.sin(i / 600) * 8 + Math.sin(i / 37) * 0.6;
   return { x: 'D' + i, at: state.data[state.count - 1].at + (state.k + 1) * 60000, o: base, c: base + Math.sin(i) * 0.2, l: base - 0.5, h: base + 0.5, v: 100 + (i % 97) };
-}
-function makeVolBar(bar) {
-  return { x: bar.x, value: bar.v, color: bar.c >= bar.o ? '#26a69a' : '#ef5350' };
 }
 /**
  * Canvas 打桩：只把「落墨类」方法换成计数空操作 —— 几何 / 比例尺 / 文本测量 / 状态机照跑。
@@ -193,7 +190,12 @@ window.__profile = async function (count) {
     chart.destroy();
   }
 
-  // ⑤ 实时跟盘几种写法的 appendData 同步耗时（K + 自动量柱 [+ MA7/25]）
+  /**
+   * ⑤ 实时跟盘几种写法的 appendData 同步耗时（自动量柱会跟随 K 线追加，见 createTradingChart）：
+   *   - kOnlyNocap     只对 K 调用 appendData、不带 maxPoints（量柱自动跟随；附录式派生系列另算）
+   *   - allNocap       batch 里同时追加 K 与两条 MA（自动量柱也随之对齐）——「共享 x 的全部系列一起推」
+   *   - kOnlyRing      maxPoints 原始环（量柱自动跟随，两边都转环）
+   */
   const stream = async (label, mode) => {
     const d = data.slice();
     const k = { id: 'k', type: 'candlestick', name: 'K', data: d, virtual: true };
@@ -207,25 +209,20 @@ window.__profile = async function (count) {
     const appendMs = [];
     const domMs = [];
     const renderMs = [];
-    const ring = mode === 'batchRing';
+    const ring = mode === 'kOnlyRing';
     const tick = (maxPoints) => {
       const bar = makeBar(state);
       state.k++;
       const opts = maxPoints ? { maxPoints } : undefined;
-      if (mode === 'kOnlyNocap') chart.appendData('k', [bar]);
-      else if (mode === 'allNocap') {
-        // 与 K 共享 x 的派生系列全部一起追加（K / 量柱 / 两条 MA）→ 点数始终对齐
+      if (mode === 'allNocap') {
+        // 与 K 共享 x 的派生系列全部一起追加（K / 两条 MA；量柱由自动跟随补上）
         chart.batch(() => {
           chart.appendData('k', [bar]);
-          chart.appendData('k__volume', [makeVolBar(bar)]);
           chart.appendData('k__ma7', [{ x: bar.x, y: bar.c }]);
           chart.appendData('k__ma25', [{ x: bar.x, y: bar.c }]);
         });
       } else {
-        chart.batch(() => {
-          chart.appendData('k', [bar], opts);
-          chart.appendData('k__volume', [makeVolBar(bar)], opts);
-        });
+        chart.appendData('k', [bar], opts);
       }
     };
     // 环形模式第一次 appendData 会做「转换」（搬 1M 项进环 + 重建类目），单独计一笔
@@ -259,9 +256,8 @@ window.__profile = async function (count) {
     chart.destroy();
   };
   await stream('kOnlyNocap', 'kOnlyNocap');
-  await stream('batchNocap', 'batchNocap');
   await stream('allNocap', 'allNocap');
-  await stream('batchRing', 'batchRing');
+  await stream('kOnlyRing', 'kOnlyRing');
 
   // 内存粗看
   if (performance.memory) {
@@ -300,32 +296,20 @@ window.__runOp = async function (name, times) {
     chart.appendData('k', [bar], maxPoints ? { maxPoints } : undefined);
     return bar;
   };
-  const appendBatch = (maxPoints) => {
-    const bar = makeBar(state);
-    state.k++;
-    const opts = maxPoints ? { maxPoints } : undefined;
-    chart.batch(() => {
-      chart.appendData('k', [bar], opts);
-      chart.appendData('k__volume', [makeVolBar(bar)], opts);
-    });
-  };
-  if (name === 'appendK' || name === 'appendBatch' || name === 'appendBatchRing') {
+  if (name === 'appendK' || name === 'appendKRing') {
     const t0 = performance.now();
-    for (let t = 0; t < times; t++) {
-      if (name === 'appendK') appendK(0);
-      else if (name === 'appendBatch') appendBatch(0);
-      else appendBatch(state.count);
-    }
+    for (let t = 0; t < times; t++) appendK(name === 'appendKRing' ? state.count : 0);
     return round(performance.now() - t0);
   }
   if (name === 'renderSync') {
     return await renderSyncFrames(chart, times);
   }
-  if (name === 'appendBatchThenRender') {
-    // 一整个实时 tick：batch 追加 K+量柱（不带 maxPoints）→ setDomain 滑窗 → 同步渲染一帧
+  if (name === 'appendThenRender' || name === 'appendRingThenRender') {
+    // 一个完整的实时 tick：appendData('k')（自动量柱跟随）→ setDomain 滑窗 → 同步渲染一帧
+    const ring = name === 'appendRingThenRender';
     const t0 = performance.now();
     for (let t = 0; t < times; t++) {
-      appendBatch(0);
+      appendK(ring ? state.count : 0);
       chart.setDomain('x', ['D' + (state.count + state.k - 300), 'D' + (state.count + state.k - 1)]);
       await renderSyncFrames(chart, 1);
     }
@@ -455,8 +439,8 @@ try {
   const plan = {
     candles: ['renderSync'],
     kma: ['renderSync'],
-    kvol: ['renderSync', 'appendBatchThenRender'],
-    terminal: ['appendK', 'appendBatch', 'appendBatchRing', 'renderSync', 'appendBatchThenRender'],
+    kvol: ['renderSync', 'appendThenRender'],
+    terminal: ['appendK', 'appendThenRender', 'renderSync', 'appendKRing', 'appendRingThenRender'],
   };
   for (const mode of Object.keys(plan)) {
     await page.evaluate(([m, n]) => window.__prepProf(m, n), [mode, COUNT]);

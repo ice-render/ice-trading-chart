@@ -205,9 +205,11 @@ export { registerTradingSeries, CANDLESTICK_TYPE } from './register';
 export { CandlestickSeries, DEFAULT_UP_COLOR, DEFAULT_DOWN_COLOR, resolveCandleStyle } from './series/CandlestickSeries';
 export { createOhlcTooltipFormatter, DEFAULT_CANDLE_LABELS } from './tooltip';
 export {
+  buildVolumeItem,
   buildVolumeSeries,
   collectVolumes,
   computeVolumeRange,
+  readCandleX,
   readVolume,
   DEFAULT_VOLUME_BAR_WIDTH,
   DEFAULT_VOLUME_FIELD,

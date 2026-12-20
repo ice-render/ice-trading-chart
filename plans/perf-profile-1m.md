@@ -62,3 +62,37 @@
 - `requestAnimationFrame` 被引擎在导入期捕获进 `root.requestFrame`，运行期替换无效；剖面脚本在 `addInitScript` 里装可切换 rAF 泵（`__rafSync(true)` 入队、`__pumpFrame()` 同步 flush）才能量到真实帧 CPU。
 - Canvas 落墨打桩（替换 `fillRect/fill/stroke/fillText/...` 为空操作）用于把 JS/几何与落墨/光栅分开。
 - CDP `Profiler` 采样只用于函数级归因（采样器会放大绝对耗时，绝对值以页面内无采样计时为准）。
+
+## 6. 优化后复测（2026-12-20，同脚本同一台机器）
+
+| 项 | 优化前 | 优化后 | 倍数 |
+|---|---:|---:|---:|
+| 纯 K 缩放 300 根（静态同步帧） | 1.7 | 1.6 | — |
+| K + 自动量柱 + MA7/25 缩放 300 根（静态同步帧） | 15.8–17.5 | **1.3–1.6** | ≈12× |
+| 实时 tick：只对 K `appendData`（nocap，自动量柱跟随） | append 90 + render 9.4 ≈ **100** | append 1.2 + setDomain 0.3 + render 2.3 ≈ **3.8** | ≈26× |
+| 实时 tick：batch(K + MA7 + MA25 同推，量柱自动) | append 1.2 + render 114.5 ≈ **116** | append 1.3 + render 2.65 ≈ **4.3** | ≈27× |
+| 实时 tick：环形态（`maxPoints`，量柱自动跟随） | append 2.2 + render 10 ≈ 12.4 | append 2.5 + render ~10 ≈ 12.7 | 持平 |
+| 首次转环（一次性） | ~380 | ~390 | 持平 |
+
+落地内容：
+
+- **ice-chart 0.30.22**
+  - `SeriesRawPoints.categoryMonotonic`：类目轴 x 是字符串（`xMonotonic` 数值单调恒为 false）时，
+    按 `categorySeq` 维护「逻辑 x 按类目序不降」；`buildVirtualRawPoints` / `refreshRawDomains` /
+    `appendRawItems`（含转环重建与头部淘汰）维护，保守只多 false。
+  - `SeriesBase`：band 轴上借 `categoryMonotonic` 置 `xMonotonic`；`virtualVisibleWindow` 走
+    `xScale.invert → rawCategoryIndex → 类目序二分`；虚拟系列新增 `effectiveTopAt / effectiveBaseAt`
+    按需现算（不物化 1M 长 `effective`）。
+  - `BarSeries`：`shouldDrawDense` 按**可见窗口**根数判定；`drawDense` 只在可见窗口内聚合且列号按
+    x 比例尺映射（修正缩放窗口下按全量 `i×limit/n` 聚合成全历史的问题）；非稠密绘制 / 命中只扫可见窗口；
+    虚拟系列不调 `rebuildPixels()`。
+  - `withoutAliasedX`：`xFrom` 派生系列比来源短且 raw `categories` 是来源逐项前缀时仍从类目合并摘掉。
+  - `rawAccessors`：共用 scratch（`readGenericPointInto`），不再逐点分配解析对象。
+  - 门禁：`tests/chart/raw-category-window.test.ts`（8 条），全量 690 单测 + e2e 42 通过（annotation 一条
+    存盘逐像素用例为**改动前就存在**的失败，已在 main 基线复测确认；与本次改动无关）。
+- **ice-trading-chart 0.6.4**
+  - `createTradingChart` 包一层 `appendData`：对带 `id` 的 K 线源追加时同一批自动追加 `<id>__volume`
+    （`buildVolumeItem` 与 `buildVolumeSeries` 同规则）；同一 tick 旧写法再手动推同 x 量柱会被判重忽略；
+    `autoVolume:false` / `volume:false` 不生效。
+  - 门禁：`tests/volume-follow.test.ts`（6 条）；全量 419 单测 + 59 e2e 通过。
+  - `scripts/profile-1m.mjs` 随新行为更新实时场景（只推 K / 同批推 MA / 环形态）。

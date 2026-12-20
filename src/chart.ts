@@ -9,7 +9,7 @@ import { CANDLESTICK_TYPE, registerTradingSeries } from './register';
 import { expandTradingSeries } from './chartTypes';
 import { createOhlcTooltipFormatter } from './tooltip';
 import type { CandleLabels, OhlcTooltipOptions } from './tooltip';
-import { buildVolumeSeries, collectVolumes, computeVolumeRange, volumeAxisIndexOf } from './volume';
+import { buildVolumeItem, buildVolumeSeries, collectVolumes, computeVolumeRange, readCandleX, volumeAxisIndexOf } from './volume';
 import type { TradingChartOption, TradingSeriesOption, VolumeOption } from './types';
 
 /** `createTradingChart` 的第三参：本包自己的开关。 */
@@ -110,7 +110,20 @@ function withPriceRange(axis: AxisOption | undefined, range: { min: number; max:
  * 5. 装上 OHLC（+量）提示框 formatter（用户自带 formatter 时不覆盖）。
  * 6. 用户自己声明的其余 y 轴原样保留。
  */
-export function toTradingOption(option: TradingChartOption, extras: TradingChartExtras = {}): ChartOption {
+/** 自动量柱与 K 线源的对应关系（`createTradingChart` 在 `appendData` 上挂跟随用）。 */
+interface AutoVolumeLink {
+  sourceId: string;
+  sourceName?: string;
+  volumeId: string;
+  source: TradingSeriesOption;
+  volume: VolumeOption;
+}
+
+function buildTradingOption(
+  option: TradingChartOption,
+  extras: TradingChartExtras = {}
+): { option: ChartOption; volumeLinks: AutoVolumeLink[] } {
+  const volumeLinks: AutoVolumeLink[] = [];
   const seriesList = (option.series || []).map((series) => {
     if (!isCandle(series)) return series;
     const closeField = series.closeField || 'c';
@@ -146,6 +159,15 @@ export function toTradingOption(option: TradingChartOption, extras: TradingChart
   }
   if (volumeSeries) {
     next.series = [...renderSeriesList(seriesList), volumeSeries] as SeriesOption[];
+    if (volumeSource && typeof volumeSource.id === 'string' && volumeSource.id) {
+      volumeLinks.push({
+        sourceId: volumeSource.id,
+        sourceName: typeof volumeSource.name === 'string' ? volumeSource.name : undefined,
+        volumeId: String(volumeSeries.id),
+        source: volumeSource,
+        volume: volumeConfig || {},
+      });
+    }
   }
 
   // ---- y 轴：价格轴（钉含影线的范围）+ 成交量轴（钉带宽）
@@ -221,7 +243,66 @@ export function toTradingOption(option: TradingChartOption, extras: TradingChart
     next.tooltip = tooltip;
   }
 
-  return next;
+  return { option: next, volumeLinks };
+}
+
+export function toTradingOption(option: TradingChartOption, extras: TradingChartExtras = {}): ChartOption {
+  return buildTradingOption(option, extras).option;
+}
+
+/**
+ * 让自动量柱跟随 K 线的 `appendData`：追加一根 K 时，在**同一个 batch** 里把量柱一起追加
+ * （`xFrom` 点数始终对齐，类目域不会退回 O(N) 合并；量柱数据也不会停在初始快照上）。
+ *
+ * 只挂在 `createTradingChart` 产出的实例上（方法替换为实例属性），且仅在源系列带 `id` 时生效。
+ * 兼容旧写法：同一 tick 里先推 K、再手动推 `k__volume` 时，量柱末尾已经是同一根 x 且量值相同 →
+ * 手动那次视为重复同步直接忽略，不会把量柱推成两倍。
+ */
+function attachAutoVolumeFollow(chart: ICEChart, links: AutoVolumeLink[]): void {
+  if (!links.length) return;
+  const original = chart.appendData.bind(chart);
+  /** 最近一次自动跟进的量柱（x + 量值）：批内 norm 还没刷新，不能靠读图表状态判重。 */
+  const lastAuto = new Map<string, { x: string; value: number | null }>();
+  const itemValue = (item: any): number | null => {
+    const raw = Array.isArray(item) ? item[1] : item && typeof item === 'object' ? (item.value !== undefined ? item.value : item.y) : item;
+    if (raw === undefined || raw === null || raw === '') return null;
+    const n = Number(raw);
+    return isFinite(n) ? n : null;
+  };
+  const resolveKey = (seriesIdOrIndex: string | number): string | number => {
+    if (typeof seriesIdOrIndex !== 'number') return seriesIdOrIndex;
+    const target: any = (chart.getOption().series || [])[seriesIdOrIndex];
+    return target && target.id ? String(target.id) : seriesIdOrIndex;
+  };
+  chart.appendData = ((seriesIdOrIndex: string | number, items: any[], appendOptions?: any) => {
+    const key = resolveKey(seriesIdOrIndex);
+    const volumeLink = links.find((item) => key === item.volumeId);
+    if (volumeLink) {
+      const appended = Array.isArray(items) ? items : [];
+      const lastItem = appended.length ? appended[appended.length - 1] : undefined;
+      const x = lastItem === undefined ? undefined : readCandleX(lastItem, volumeLink.source);
+      const seen = lastAuto.get(volumeLink.volumeId);
+      // 自动跟随刚追加过同一根（x 与量值都相同的手动同步）→ 忽略，避免重复
+      if (seen && x !== undefined && x !== null && seen.x === String(x) && seen.value === itemValue(lastItem)) {
+        return chart;
+      }
+      return original(seriesIdOrIndex, items, appendOptions);
+    }
+    const link = links.find((item) => key === item.sourceId || (item.sourceName !== undefined && key === item.sourceName));
+    if (!link) return original(seriesIdOrIndex, items, appendOptions);
+    const appended = Array.isArray(items) ? items : [];
+    if (!appended.length) return original(seriesIdOrIndex, items, appendOptions);
+    const volumeItems = appended.map((raw) => buildVolumeItem(raw, link.source, link.volume));
+    const lastBar = appended[appended.length - 1];
+    const lastX = readCandleX(lastBar, link.source);
+    if (lastX !== undefined && lastX !== null) {
+      lastAuto.set(link.volumeId, { x: String(lastX), value: itemValue(volumeItems[volumeItems.length - 1]) });
+    }
+    return chart.batch(() => {
+      original(seriesIdOrIndex, appended, appendOptions);
+      original(link.volumeId, volumeItems, appendOptions);
+    });
+  }) as ICEChart['appendData'];
 }
 
 /**
@@ -230,6 +311,10 @@ export function toTradingOption(option: TradingChartOption, extras: TradingChart
  * 内部先注册 `candlestick` 系列（幂等），再按 `toTradingOption` 补齐 option，
  * 最后交给 ice-chart 的 `createChart`。返回的是标准的 `ICEChart` 实例 ——
  * 交互、联动、序列化全部沿用 ice-chart 的既有能力。
+ *
+ * **自动量柱会跟随 K 线的 `appendData`**：对 K 线源调用 `appendData(id, bars, opts)` 时，
+ * 同一批里自动追加 `id__volume`（`maxPoints` 等选项原样带上）。通过 `autoVolume: false`
+ * 或 `volume: false` 关掉自动量柱时没有跟随。
  */
 export function createTradingChart(
   target: string | HTMLCanvasElement,
@@ -242,5 +327,8 @@ export function createTradingChart(
     ...(chartOptions || {}),
     dpr: resolveDpr(chartOptions && chartOptions.dpr !== undefined ? chartOptions.dpr : extras.dpr),
   };
-  return createChart(target, toTradingOption(option, extras) as ChartOption, options);
+  const built = buildTradingOption(option, extras);
+  const chart = createChart(target, built.option as ChartOption, options);
+  attachAutoVolumeFollow(chart, built.volumeLinks);
+  return chart;
 }

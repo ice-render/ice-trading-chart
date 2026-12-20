@@ -60,13 +60,15 @@ export function collectVolumes(series: TradingSeriesOption | undefined, option: 
   return out;
 }
 
-function readX(raw: unknown, source: TradingSeriesOption): unknown {
+/** 读 K 线数据项的 x（`xField` 优先，其次 `name`；非对象返回 undefined）。 */
+export function readCandleX(raw: unknown, source: TradingSeriesOption): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const item = raw as CandleDatum;
   const field = source.xField || 'x';
   if (item[field] !== undefined) return item[field];
   return item.name;
 }
+const readX = readCandleX;
 
 /**
  * 由 K 线系列生成成交量系列（`type: 'bar'`）。
@@ -129,6 +131,28 @@ export function buildVolumeSeries(
     xFrom: typeof source.id === 'string' && source.id ? source.id : undefined,
     data: data as any[],
   } as SeriesOption;
+}
+
+/**
+ * 单根 K 线 → 量柱数据项（与 `buildVolumeSeries` 的逐项规则逐字一致：x 跟随、读不出量也带 x、
+ * 涨跌方向取 K 线配色）。自动量柱跟随 `appendData` 追加时用它，避免量柱缺一根 / 与 K 线错位。
+ */
+export function buildVolumeItem(raw: unknown, source: TradingSeriesOption, option: VolumeOption = {}): Record<string, unknown> {
+  const volume = readVolume(raw, option);
+  const x = readX(raw, source);
+  if (volume === null) {
+    const item: Record<string, unknown> = { value: null };
+    if (x !== undefined) item.x = x;
+    return item;
+  }
+  const style = resolveCandleStyle(source);
+  const upColor = option.upColor || style.upColor;
+  const downColor = option.downColor || style.downColor;
+  const ohlc = readOhlc(raw, source);
+  const rising = ohlc ? ohlc[1] >= ohlc[0] : true;
+  const item: Record<string, unknown> = { value: volume, color: rising ? upColor : downColor };
+  if (x !== undefined) item.x = x;
+  return item;
 }
 
 /** 由 `buildVolumeSeries` 的产物反推它挂在哪个轴上（tooltip / chrome 用）。 */
