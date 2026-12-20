@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### 基线图 / HLC 面积（第十四批）
+
+- 新增 `src/series/AreaVariants.ts`：
+  - `BaselineSeries`（`baseline`）：继承 `LineSeries`，只换 `doRender` —— 以基线（`option.baselineValue`，缺省可见首点）为轴，上方涨色 / 下方跌色，分区裁剪填充（半透明面积 + 折线）；
+  - `HlcAreaSeries`（`hlc_area`）：继承 `CandlestickSeries`，复用列存 / 窗口 —— 最高~最低带状填充 + 收盘折线。
+- 注册 `baseline` / `hlc_area` 系列类型；图表类型注册表新增 `baseline`（基线图）与 `hlc_area`（HLC 面积）；终端示例页类型菜单加入两项；
+- 测试：`tests/chart-types.test.ts` 增两项映射与真实建图用例（12 条，单测 405 → **407**）；`e2e/chart-types.spec.ts` 增切换断言。
+
 ### 阶梯线图表类型（第十三批）
 
 - 新增 `src/series/StepLineSeries.ts`（继承 `LineSeries`，只换 `doRender`：相邻两点先水平后垂直，`null` 抬笔），注册系列类型 `step_line`；
