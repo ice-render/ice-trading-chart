@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>ice-trading-chart · OKX 永续公共行情（BTC-USDT-SWAP · 真实数据）</title>
+    <style>
+      :root {
+        --bg: #0b0e11;
+        --panel: #12161c;
+        --panel-2: #171c24;
+        --line: #1f2733;
+        --text: #e2e8f0;
+        --dim: #8b98a9;
+        --accent: #0d6efd;
+        --up: #ef4444;
+        --down: #10b981;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 16px 20px 28px;
+        background: var(--bg); color: var(--text);
+        font: 13px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      h1 { font-size: 19px; margin: 0 0 6px; font-weight: 650; }
+      .lead { color: var(--dim); margin: 0 0 10px; max-width: 1140px; }
+      .lead code { color: #9ecbff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+      .bar {
+        display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+        background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+        padding: 8px 10px; margin-bottom: 10px;
+      }
+      .btn {
+        font: inherit; padding: 5px 11px; border-radius: 8px; cursor: pointer;
+        border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+      }
+      .btn:hover { border-color: var(--accent); color: #9ecbff; }
+      .chip {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 2px 8px; border-radius: 999px;
+        border: 1px solid var(--line); background: var(--panel-2);
+        color: var(--dim); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .chip b { color: var(--text); font-weight: 600; }
+      .chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+      .chip[data-state='open']::before { background: var(--down); }
+      .chip[data-state='reconnecting']::before, .chip[data-state='connecting']::before { background: #f59e0b; }
+      .chip[data-state='fallback'] { border-color: #f59e0b; color: #fbbf24; }
+      .chip[data-state='fallback']::before { background: #f59e0b; }
+      .chip[data-state='closed']::before { background: var(--up); }
+      .layout { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+      .chart-card {
+        flex: 1 1 900px; min-width: 320px; background: var(--panel);
+        border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+      }
+      .book-card {
+        flex: 0 0 280px; width: 280px; background: var(--panel);
+        border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+      }
+      .book-title { display: flex; justify-content: space-between; color: var(--dim); font-size: 12px; margin: 0 0 6px; }
+      .book-title b { color: var(--text); }
+      #order-book { min-height: 300px; }
+      .prices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+      .kv { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+      .kv span { display: block; color: var(--dim); font-size: 11px; }
+      .kv b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; }
+      .kv b.up { color: var(--up); }
+      .kv b.down { color: var(--down); }
+      .foot { color: var(--dim); font-size: 12px; margin-top: 10px; line-height: 1.7; }
+      .foot code { color: #9ecbff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      #s-error { color: #f59e0b; }
+      canvas#chart { display: block; width: 100%; max-width: 100%; }
+    </style>
+  </head>
+  <body>
+    <h1>OKX 永续合约 · BTC-USDT-SWAP · 1m（真实公共行情）</h1>
+    <p class="lead">
+      与 <a href="./binance-futures.html" style="color: #9ecbff">Binance 合约示例</a> 同一套实时层与解析抽象，换到
+      <b>OKX v5 公共接口</b>（免 API Key）：历史 K 线走 REST <code>/api/v5/market/candles</code>（返回 <b>最新在前</b>，
+      <code>{ code:'0', data:[...] }</code> 包装）；实时 K 线走 <code>wss://ws.okx.com/ws/v5/business</code> 的
+      <code>candle1m</code>，盘口 / 标记价格 / 资金费率走 <code>wss://ws.okx.com/ws/v5/public</code> 的
+      <code>books5</code> / <code>mark-price</code> / <code>funding-rate</code>（OKX 把蜡烛放在 business 端点、其余公开频道放 public 端点，
+      同样要两条连接）。心跳是 OKX 的文本 <code>ping / pong</code>（经 client 的 encode/decode + heartbeat 接入）。
+      两个中枢都配了 <code>fallback.apiUrl = https://www.okx.com</code>：点「模拟断网」后自动改走 REST 轮询，恢复网络后重连并回补。
+    </p>
+
+    <div class="bar">
+      <button class="btn" id="btn-offline">模拟断网（触发 REST 降级）</button>
+      <button class="btn" id="btn-online">恢复网络（WS 重连）</button>
+      <button class="btn" id="btn-reload">重载历史</button>
+      <span class="chip" id="s-market" data-state="idle">K 线 WS <b>idle</b></span>
+      <span class="chip" id="s-public" data-state="idle">公共 WS <b>idle</b></span>
+      <span class="chip" id="s-fallback">降级 <b>否</b></span>
+      <span class="chip" id="s-history">历史 <b>种子</b></span>
+      <span class="chip">K 线 <b id="s-bars">0</b></span>
+      <span class="chip">最新价 <b id="s-last">-</b></span>
+    </div>
+
+    <div class="layout">
+      <div class="chart-card"><canvas id="chart" width="1000" height="460"></canvas></div>
+      <div class="book-card">
+        <div class="book-title"><b>BTC-USDT-SWAP · 5 档</b><span id="s-book-seq">seq -</span></div>
+        <div id="order-book"></div>
+        <div class="prices">
+          <div class="kv"><span>标记价格</span><b id="s-mark">-</b></div>
+          <div class="kv"><span>资金费率</span><b id="s-funding">-</b></div>
+          <div class="kv"><span>下次结算</span><b id="s-next-funding">-</b></div>
+          <div class="kv"><span>合约</span><b>BTC-USDT-SWAP</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bar" style="margin-top: 10px">
+      <span class="chip">更新计数 <b id="s-ticks">-</b></span>
+      <span class="chip">错误 <b id="s-error">—</b></span>
+      <span class="chip">数据源 <b>OKX v5 公共行情</b></span>
+    </div>
+
+    <div class="foot">
+      公共接口：历史 K 线 <code>GET /api/v5/market/candles?instId=BTC-USDT-SWAP&amp;bar=1m&amp;limit=300</code> ·
+      盘口 <code>GET /api/v5/market/books?instId=BTC-USDT-SWAP&amp;sz=5</code> ·
+      标记价格 <code>GET /api/v5/public/mark-price?instType=SWAP&amp;instId=BTC-USDT-SWAP</code> ·
+      资金费率 <code>GET /api/v5/public/funding-rate?instId=BTC-USDT-SWAP</code>。
+      解析层：OKX 的 WS 蜡烛与 REST 蜡烛是<b>同一种 9 元组</b>（<code>[ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm]</code>，
+      成交量取 <code>volCcy</code>）→ 一个 <code>createRecordParser</code> 两侧共用；REST 倒序在 <code>rows</code> 里反转；
+      <code>books5</code> 档位是 <code>[px,sz,0,orders]</code> 四列元组，默认档位解析取前两列即可；
+      <code>mark-price</code> / <code>funding-rate</code> 的 WS 与 REST <code>data[0]</code> 同形 → 各一个 record parser 两侧复用。
+      本页只做公共行情展示，不涉账户 / 下单。
+    </div>
+
+    <script src="../node_modules/ice-render/dist/index.umd.js"></script>
+    <script src="../node_modules/@damoqiongqiu/ice-chart/dist/index.umd.js"></script>
+    <script src="../dist/index.umd.js"></script>
+    <script>
+      class OkxSwapPage {
+        static INST_ID = 'BTC-USDT-SWAP';
+        static BAR = '1m';
+        static HISTORY_LIMIT = 300;
+        static VIEW_BARS = 120;
+        static REST_BASE = 'https://www.okx.com';
+        static WS_BUSINESS = 'wss://ws.okx.com/ws/v5/business';
+        static WS_PUBLIC = 'wss://ws.okx.com/ws/v5/public';
+        static FALLBACK_GRACE_MS = 1500;
+        static FALLBACK_INTERVAL_MS = 3000;
+        static DEPTH_LEVELS = 5;
+        static PING_INTERVAL_MS = 20000;
+        /**
+         * OKX 蜡烛（WS 与 REST 同一种 9 元组）：[ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]
+         * 成交量取 volCcy（币本位）；一个解析器两侧共用。
+         */
+        static parseBar = ICETradingChart.createRecordParser({
+          x: { from: '[0]', parse: (value) => String(ICETradingChart.parseTimestamp(value, 'ms')), required: true },
+          at: { from: '[0]', parse: (value) => ICETradingChart.parseTimestamp(value, 'ms'), required: true },
+          o: { from: '[1]', parse: ICETradingChart.parseNumber, required: true },
+          h: { from: '[2]', parse: ICETradingChart.parseNumber, required: true },
+          l: { from: '[3]', parse: ICETradingChart.parseNumber, required: true },
+          c: { from: '[4]', parse: ICETradingChart.parseNumber, required: true },
+          v: { from: '[6]', parse: (value) => ICETradingChart.parseNumber(value) ?? 0 },
+        });
+        /** mark-price（WS 推送 data[0] 与 REST data[0] 同形）→ 标记价格。 */
+        static parseMark = ICETradingChart.createRecordParser({
+          markPrice: { from: 'markPx', parse: ICETradingChart.parseNumber, required: true },
+          at: { from: 'ts', parse: (value) => ICETradingChart.parseTimestamp(value, 'ms'), required: true },
+        });
+        /** funding-rate（WS / REST data[0] 同形）→ 资金费率与下一次结算时间（fundingTime 是本期结算时刻）。 */
+        static parseFunding = ICETradingChart.createRecordParser({
+          fundingRate: { from: 'fundingRate', parse: ICETradingChart.parseNumber, required: true },
+          nextFundingTime: { from: 'fundingTime', parse: (value) => ICETradingChart.parseTimestamp(value, 'ms'), required: true },
+        });
+
+        static pad2(n) {
+          return String(n).padStart(2, '0');
+        }
+
+        static price(value, digits = 2) {
+          const n = Number(value);
+          if (!isFinite(n)) return '-';
+          return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+        }
+
+        static timeLabel(ms) {
+          const n = Number(ms);
+          if (!isFinite(n)) return String(ms);
+          const d = new Date(n);
+          return `${OkxSwapPage.pad2(d.getMonth() + 1)}-${OkxSwapPage.pad2(d.getDate())} ${OkxSwapPage.pad2(
+            d.getHours()
+          )}:${OkxSwapPage.pad2(d.getMinutes())}`;
+        }
+
+        /** OKX 推送没有 {stream,data} 包装；订阅回执 / 错误 / 通知都是 `{ event: ... }`，不是数据帧。 */
+        static unwrapEvent(message) {
+          if (!message || typeof message !== 'object') return null;
+          if (message.event !== undefined) return null;
+          return message;
+        }
+
+        /** 首屏占位 K 线（网络慢 / 离线时先有图；拿到真实历史后整体替换）。 */
+        static seedBars() {
+          const out = [];
+          const step = 60_000;
+          const end = Math.floor(Date.now() / step) * step;
+          const count = 150;
+          const start = end - (count - 1) * step;
+          let prevClose = 46500;
+          for (let i = 0; i < count; i++) {
+            const t = start + i * step;
+            const o = prevClose;
+            const c = Math.round((46500 + Math.sin(i / 13) * 32 + Math.sin(i / 6) * 9 + Math.sin(i * 1.3) * 7) * 10) / 10;
+            const h = Math.max(o, c) + 10 + (i % 6);
+            const l = Math.min(o, c) - 10 - (i % 4);
+            out.push({ x: String(t), at: t, o, h, l, c, v: 20 + ((i * 11) % 60) });
+            prevClose = c;
+          }
+          return out;
+        }
+
+        bars = [];
+        chart = null;
+        book = null;
+        marketHub = null;
+        publicHub = null;
+        viewKey = '';
+        disposed = false;
+        lastBook = { bids: [], asks: [], seq: 0 };
+        market = { markPrice: null, fundingRate: null, nextFundingTime: null };
+        states = { market: 'idle', public: 'idle', fallbackMarket: null, fallbackPublic: null };
+        stats = {
+          historySource: 'seed',
+          historyLoaded: false,
+          wsKline: 0,
+          fallbackKline: 0,
+          depthFrames: 0,
+          markFrames: 0,
+          fundingFrames: 0,
+          loadMs: 0,
+          lastError: '',
+        };
+
+        constructor() {
+          this.bars = OkxSwapPage.seedBars();
+          this.book = ICETradingChart.createOrderBook(document.getElementById('order-book'), {
+            levels: OkxSwapPage.DEPTH_LEVELS,
+            priceFormat: (value) => OkxSwapPage.price(value, 2),
+            sizeFormat: (value) => Number(value).toFixed(3),
+          });
+          this.mountChart();
+          this.bind();
+          this.updateStatus();
+          this.loadHistory();
+          this.connect();
+          window.addEventListener('beforeunload', () => this.dispose());
+        }
+
+        xLabel(value) {
+          const n = Number(value);
+          return isFinite(n) && String(value).length >= 10 ? OkxSwapPage.timeLabel(n) : String(value);
+        }
+
+        mountChart() {
+          const data = this.bars.slice();
+          this.chart = ICETradingChart.createTradingChart(
+            'chart',
+            {
+              theme: 'dark',
+              legend: { show: false },
+              animation: { enabled: false },
+              tooltip: { trigger: 'item' },
+              xAxis: { type: 'category', formatter: (value) => this.xLabel(value), edgeLabelPadding: 8 },
+              yAxis: { position: 'right' },
+              series: [{ id: 'k', type: 'candlestick', name: `${OkxSwapPage.INST_ID} ${OkxSwapPage.BAR}`, virtual: true, data }],
+            },
+            { pricePrecision: 2 }
+          );
+          this.applyView();
+          this.chart.render();
+        }
+
+        klineTopic() {
+          const parser = ICETradingChart.createCandleParser({
+            match: (message) => {
+              const msg = OkxSwapPage.unwrapEvent(message);
+              return !!msg && !!msg.arg && msg.arg.channel === `candle${OkxSwapPage.BAR}`;
+            },
+            message: (message) => {
+              const msg = OkxSwapPage.unwrapEvent(message);
+              if (!msg || !msg.arg || msg.arg.channel !== `candle${OkxSwapPage.BAR}` || !Array.isArray(msg.data)) return null;
+              if (String(msg.arg.instId).toUpperCase() !== OkxSwapPage.INST_ID) return null;
+              // OKX 一帧可能带多根；按时间升序排（CandleStream 要求旧 → 新）
+              const rows = msg.data.slice().sort((a, b) => Number(a[0]) - Number(b[0]));
+              return rows.map((row) => ({
+                key: `${msg.arg.instId}:${OkxSwapPage.BAR}`,
+                bar: row,
+                closed: String(row[8]) === '1',
+              }));
+            },
+            bar: OkxSwapPage.parseBar,
+            rows: (body) => {
+              // REST：{ code:'0', data:[...] } 且**最新在前** → 反转成升序再复用同一个 parseBar
+              if (!body || body.code !== '0' || !Array.isArray(body.data)) return null;
+              return body.data.slice().reverse();
+            },
+          });
+          return ICETradingChart.createCandleTopic({
+            name: 'kline',
+            keyOf: (params) => `${params.instId}:${params.interval}`,
+            subscribe: (params) => ({
+              op: 'subscribe',
+              args: [{ channel: `candle${params.interval}`, instId: params.instId }],
+            }),
+            unsubscribe: (params) => ({
+              op: 'unsubscribe',
+              args: [{ channel: `candle${params.interval}`, instId: params.instId }],
+            }),
+            parser,
+            fallback: {
+              path: (params, ctx) =>
+                ICETradingChart.resolveApiUrl(
+                  ctx.baseUrl,
+                  `/api/v5/market/candles?instId=${encodeURIComponent(params.instId)}&bar=${encodeURIComponent(
+                    params.interval
+                  )}&limit=${OkxSwapPage.HISTORY_LIMIT}`
+                ),
+            },
+          });
+        }
+
+        depthTopic() {
+          const parser = ICETradingChart.createDepthParser({
+            match: (message) => {
+              const msg = OkxSwapPage.unwrapEvent(message);
+              return !!msg && !!msg.arg && msg.arg.channel === 'books5';
+            },
+            message: (message) => {
+              const msg = OkxSwapPage.unwrapEvent(message);
+              if (!msg || !msg.arg || msg.arg.channel !== 'books5' || !Array.isArray(msg.data) || !msg.data[0]) return null;
+              if (String(msg.arg.instId).toUpperCase() !== OkxSwapPage.INST_ID) return null;
+              const book = msg.data[0];
+              // books5 每条都是前 5 档全量快照；档位 [px, sz, 0, orders] 走默认档位解析（取前两列）
+              return {
+                key: msg.arg.instId,
+                type: 'snapshot',
+                seq: book.seqId !== undefined ? book.seqId : book.ts,
+                bids: book.bids,
+                asks: book.asks,
+              };
+            },
+            snapshot: (body) => {
+              if (!body || body.code !== '0' || !Array.isArray(body.data) || !body.data[0]) return null;
+              const book = body.data[0];
+              return { seq: book.seqId !== undefined ? book.seqId : book.ts, bids: book.bids, asks: book.asks };
+            },
+          });
+          return ICETradingChart.createDepthTopic({
+            name: 'depth',
+            keyOf: (params) => params.instId,
+            subscribe: (params) => ({ op: 'subscribe', args: [{ channel: 'books5', instId: params.instId }] }),
+            unsubscribe: (params) => ({ op: 'unsubscribe', args: [{ channel: 'books5', instId: params.instId }] }),
+            depth: OkxSwapPage.DEPTH_LEVELS,
+            parser,
+            fallback: {
+              path: (params, ctx) =>
+                ICETradingChart.resolveApiUrl(
+                  ctx.baseUrl,
+                  `/api/v5/market/books?instId=${encodeURIComponent(params.instId)}&sz=${OkxSwapPage.DEPTH_LEVELS}`
+                ),
+            },
+          });
+        }
+
+        markTopic() {
+          const parser = {
+            message: (message) => {
+              const msg = OkxSwapPage.unwrapEvent(message);
+              if (!msg || !msg.arg || msg.arg.channel !== 'mark-price' || !Array.isArray(msg.data) || !msg.data[0]) return null;
+              if (String(msg.arg.instId).toUpperCase() !== OkxSwapPage.INST_ID) return null;
+              return { key: msg.arg.instId, payload: OkxSwapPage.parseMark(msg.data[0], undefined) };
+            },
+            snapshot: (body) => {
+              if (!body || body.code !== '0' || !Array.isArray(body.data) || !body.data[0]) return null;
+              return OkxSwapPage.parseMark(body.data[0], undefined);
+            },
+          };
+          return ICETradingChart.attachTopicParser(
+            {
+              name: 'mark',
+              keyOf: (params) => params.instId,
+              subscribe: (params) => ({ op: 'subscribe', args: [{ channel: 'mark-price', instId: params.instId }] }),
+              unsubscribe: (params) => ({ op: 'unsubscribe', args: [{ channel: 'mark-price', instId: params.instId }] }),
+              apply: (_store, payload) => ({ data: payload, kind: 'update' }),
+              fallback: {
+                path: (params, ctx) =>
+                  ICETradingChart.resolveApiUrl(
+                    ctx.baseUrl,
+                    `/api/v5/public/mark-price?instType=SWAP&instId=${encodeURIComponent(params.instId)}`
+                  ),
+              },
+            },
+            parser
+          );
+        }
+
+        fundingTopic() {
+          const parser = {
+            message: (message) => {
+              const msg = OkxSwapPage.unwrapEvent(message);
+              if (!msg || !msg.arg || msg.arg.channel !== 'funding-rate' || !Array.isArray(msg.data) || !msg.data[0]) return null;
+              if (String(msg.arg.instId).toUpperCase() !== OkxSwapPage.INST_ID) return null;
+              return { key: msg.arg.instId, payload: OkxSwapPage.parseFunding(msg.data[0], undefined) };
+            },
+            snapshot: (body) => {
+              if (!body || body.code !== '0' || !Array.isArray(body.data) || !body.data[0]) return null;
+              return OkxSwapPage.parseFunding(body.data[0], undefined);
+            },
+          };
+          return ICETradingChart.attachTopicParser(
+            {
+              name: 'funding',
+              keyOf: (params) => params.instId,
+              subscribe: (params) => ({ op: 'subscribe', args: [{ channel: 'funding-rate', instId: params.instId }] }),
+              unsubscribe: (params) => ({ op: 'unsubscribe', args: [{ channel: 'funding-rate', instId: params.instId }] }),
+              apply: (_store, payload) => ({ data: payload, kind: 'update' }),
+              fallback: {
+                path: (params, ctx) =>
+                  ICETradingChart.resolveApiUrl(
+                    ctx.baseUrl,
+                    `/api/v5/public/funding-rate?instId=${encodeURIComponent(params.instId)}`
+                  ),
+              },
+            },
+            parser
+          );
+        }
+
+        connect() {
+          if (this.disposed) return;
+          const clientOptions = {
+            reconnect: { minDelayMs: 500, maxDelayMs: 8000, factor: 1.8, jitter: 0.2 },
+            // OKX 心跳是文本 ping / pong：encode 原样发字符串；pong 解码成 null（hub 忽略）
+            encode: (value) => (typeof value === 'string' ? value : JSON.stringify(value)),
+            decode: (raw) => {
+              if (raw === 'pong') return null;
+              return typeof raw === 'string' ? JSON.parse(raw) : raw;
+            },
+            heartbeat: {
+              payload: 'ping',
+              intervalMs: OkxSwapPage.PING_INTERVAL_MS,
+              timeoutMs: OkxSwapPage.PING_INTERVAL_MS * 2.5,
+            },
+          };
+          const fallbackBase = {
+            apiUrl: OkxSwapPage.REST_BASE,
+            graceMs: OkxSwapPage.FALLBACK_GRACE_MS,
+            intervalMs: OkxSwapPage.FALLBACK_INTERVAL_MS,
+            maxIntervalMs: 12000,
+            timeoutMs: 6000,
+          };
+          this.marketHub = ICETradingChart.createRealtimeHub({
+            clientOptions: { ...clientOptions, url: OkxSwapPage.WS_BUSINESS },
+            topics: [this.klineTopic()],
+            flush: 'frame',
+            onData: (changes) => this.onKlineChanges(changes),
+            onState: (state) => {
+              this.states.market = state;
+              this.updateStatus();
+            },
+            onError: (error) => this.logError('business', error),
+            fallback: {
+              ...fallbackBase,
+              onState: (state) => {
+                this.states.fallbackMarket = state;
+                this.updateStatus();
+              },
+            },
+          });
+          this.publicHub = ICETradingChart.createRealtimeHub({
+            clientOptions: { ...clientOptions, url: OkxSwapPage.WS_PUBLIC },
+            topics: [this.depthTopic(), this.markTopic(), this.fundingTopic()],
+            flush: 'frame',
+            onData: (changes) => this.onPublicChanges(changes),
+            onState: (state) => {
+              this.states.public = state;
+              this.updateStatus();
+            },
+            onError: (error) => this.logError('public', error),
+            fallback: {
+              ...fallbackBase,
+              onState: (state) => {
+                this.states.fallbackPublic = state;
+                this.updateStatus();
+              },
+            },
+          });
+          this.marketHub.subscribe('kline', { instId: OkxSwapPage.INST_ID, interval: OkxSwapPage.BAR });
+          this.publicHub.subscribe('depth', { instId: OkxSwapPage.INST_ID });
+          this.publicHub.subscribe('mark', { instId: OkxSwapPage.INST_ID });
+          this.publicHub.subscribe('funding', { instId: OkxSwapPage.INST_ID });
+          this.marketHub.client.connect();
+          this.publicHub.client.connect();
+        }
+
+        async loadHistory() {
+          const started = performance.now();
+          const url = `${OkxSwapPage.REST_BASE}/api/v5/market/candles?instId=${OkxSwapPage.INST_ID}&bar=${OkxSwapPage.BAR}&limit=${OkxSwapPage.HISTORY_LIMIT}`;
+          try {
+            const res = await fetch(url, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const body = await res.json();
+            if (!body || body.code !== '0' || !Array.isArray(body.data) || !body.data.length) {
+              throw new Error(`code=${body && body.code} ${(body && body.msg) || ''}`.trim());
+            }
+            // REST 最新在前 → 反转成升序
+            const bars = body.data
+              .slice()
+              .reverse()
+              .map((row) => OkxSwapPage.parseBar(row, undefined));
+            this.bars = bars;
+            this.stats.historySource = 'okx';
+            this.stats.historyLoaded = true;
+            this.stats.loadMs = Math.round(performance.now() - started);
+            this.viewKey = '';
+            this.syncChart();
+            if (this.chart) this.chart.render();
+          } catch (error) {
+            this.stats.lastError = `历史 K 线：${error && error.message ? error.message : error}`;
+          }
+          this.updateStatus();
+        }
+
+        onKlineChanges(changes) {
+          let klineChanged = false;
+          for (const change of changes) {
+            if (change.topic !== 'kline') continue;
+            const stream = change.data;
+            const live = stream && stream.bars ? stream.bars() : [];
+            for (const bar of live) this.mergeBar(bar);
+            if (change.kind === 'load') this.stats.fallbackKline += 1;
+            else this.stats.wsKline += 1;
+            klineChanged = true;
+          }
+          if (klineChanged) this.syncChart();
+          this.updateStatus();
+        }
+
+        onPublicChanges(changes) {
+          let bookChanged = false;
+          for (const change of changes) {
+            if (change.topic === 'depth') {
+              const store = change.data;
+              const book = store && store.book ? store.book() : null;
+              if (!book) continue;
+              this.lastBook = { bids: book.bids.slice(), asks: book.asks.slice(), seq: book.seq };
+              this.stats.depthFrames += 1;
+              bookChanged = true;
+            } else if (change.topic === 'mark' && change.data) {
+              this.market = { ...this.market, ...change.data };
+              this.stats.markFrames += 1;
+            } else if (change.topic === 'funding' && change.data) {
+              this.market = { ...this.market, ...change.data };
+              this.stats.fundingFrames += 1;
+            }
+          }
+          if (bookChanged && this.book) {
+            const mid = this.lastPrice();
+            this.book.update({ bids: this.lastBook.bids, asks: this.lastBook.asks }, mid === null ? undefined : { mid });
+          }
+          this.updateStatus();
+        }
+
+        mergeBar(bar) {
+          if (!bar || bar.x === undefined || bar.x === null) return;
+          const key = String(bar.x);
+          const bars = this.bars;
+          if (!bars.length) {
+            bars.push(bar);
+            return;
+          }
+          const last = bars[bars.length - 1];
+          const lastKey = String(last.x);
+          if (key === lastKey) {
+            bars[bars.length - 1] = { ...last, ...bar };
+            return;
+          }
+          if (key > lastKey) {
+            bars.push(bar);
+            if (bars.length > OkxSwapPage.HISTORY_LIMIT) bars.splice(0, bars.length - OkxSwapPage.HISTORY_LIMIT);
+            return;
+          }
+          const idx = bars.findIndex((item) => String(item.x) === key);
+          if (idx >= 0) bars[idx] = { ...bars[idx], ...bar };
+        }
+
+        lastPrice() {
+          if (!this.bars.length) return null;
+          const value = Number(this.bars[this.bars.length - 1].c);
+          return isFinite(value) ? value : null;
+        }
+
+        syncChart() {
+          if (!this.chart || !this.bars.length) return;
+          const snapshot = this.bars.slice();
+          const up = ICETradingChart.DEFAULT_UP_COLOR || '#ef4444';
+          const down = ICETradingChart.DEFAULT_DOWN_COLOR || '#10b981';
+          const volumes = snapshot.map((bar) => ({ x: bar.x, value: bar.v, color: bar.c >= bar.o ? up : down }));
+          this.chart.batch(() => {
+            this.chart.setData('k', snapshot);
+            this.chart.setData('k__volume', volumes);
+          });
+          this.applyView();
+        }
+
+        applyView() {
+          if (!this.chart || !this.bars.length) return;
+          const visible = this.bars.slice(-OkxSwapPage.VIEW_BARS);
+          let min = Infinity;
+          let max = -Infinity;
+          for (const bar of visible) {
+            if (bar.l < min) min = bar.l;
+            if (bar.h > max) max = bar.h;
+          }
+          if (!(max > min)) {
+            min -= 1;
+            max += 1;
+          }
+          const pad = (max - min) * 0.06 || 1;
+          const low = min - pad;
+          const high = max + pad;
+          const first = visible[0].x;
+          const last = visible[visible.length - 1].x;
+          const key = `${first}|${last}|${low}|${high}`;
+          if (key === this.viewKey) return;
+          this.viewKey = key;
+          this.chart.setDomain('x', [first, last], 'api');
+          this.chart.setDomain('y', [low, high], 'api');
+        }
+
+        logError(scope, error) {
+          const message = error && error.message ? error.message : String(error);
+          this.stats.lastError = `${scope}: ${message}`;
+          this.updateStatus();
+        }
+
+        bind() {
+          document.getElementById('btn-offline').addEventListener('click', () => {
+            window.dispatchEvent(new Event('offline'));
+          });
+          document.getElementById('btn-online').addEventListener('click', () => {
+            window.dispatchEvent(new Event('online'));
+          });
+          document.getElementById('btn-reload').addEventListener('click', () => {
+            this.loadHistory();
+          });
+        }
+
+        updateStatus() {
+          const setText = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+          };
+          const setChip = (id, state, text) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.dataset.state = state;
+            const b = el.querySelector('b');
+            if (b) b.textContent = text;
+          };
+          const fbList = [this.states.fallbackMarket, this.states.fallbackPublic].filter(Boolean);
+          const fbActive = fbList.some((state) => state.active);
+          const fbKeys = [];
+          let fbFailures = 0;
+          for (const state of fbList) {
+            for (const key of state.keys || []) if (!fbKeys.includes(key)) fbKeys.push(key);
+            if (state.failures > fbFailures) fbFailures = state.failures;
+          }
+          setChip('s-market', this.states.market, this.states.market);
+          setChip('s-public', this.states.public, this.states.public);
+          const fbEl = document.getElementById('s-fallback');
+          if (fbEl) {
+            fbEl.dataset.state = fbActive ? 'fallback' : 'idle';
+            const b = fbEl.querySelector('b');
+            if (b) b.textContent = fbActive ? `REST 轮询中（${fbKeys.length} 路，失败 ${fbFailures}）` : '否';
+          }
+          setChip('s-history', this.stats.historyLoaded ? 'open' : 'idle', this.stats.historyLoaded ? `REST ${this.stats.loadMs}ms` : '种子');
+          setText('s-bars', String(this.bars.length));
+          const last = this.lastPrice();
+          const lastEl = document.getElementById('s-last');
+          if (lastEl) {
+            lastEl.textContent = last === null ? '-' : OkxSwapPage.price(last, 2);
+            const prev = this.bars.length > 1 ? Number(this.bars[this.bars.length - 2].c) : last;
+            lastEl.className = last === null || prev === null ? '' : last >= prev ? 'up' : 'down';
+          }
+          setText('s-mark', this.market.markPrice === null ? '-' : OkxSwapPage.price(this.market.markPrice, 2));
+          setText('s-funding', this.market.fundingRate === null ? '-' : `${(this.market.fundingRate * 100).toFixed(4)}%`);
+          setText('s-next-funding', this.market.nextFundingTime ? OkxSwapPage.timeLabel(this.market.nextFundingTime) : '-');
+          setText('s-book-seq', `seq ${this.lastBook.seq || '-'}`);
+          setText(
+            's-ticks',
+            `K ${this.stats.wsKline} · 回补 ${this.stats.fallbackKline} · 盘口 ${this.stats.depthFrames} · 标记 ${this.stats.markFrames} · 费率 ${this.stats.fundingFrames}`
+          );
+          setText('s-error', this.stats.lastError || '—');
+        }
+
+        dispose() {
+          this.disposed = true;
+          if (this.marketHub) this.marketHub.dispose();
+          if (this.publicHub) this.publicHub.dispose();
+          if (this.chart) this.chart.destroy();
+          this.marketHub = null;
+          this.publicHub = null;
+          this.chart = null;
+        }
+      }
+
+      const demo = new OkxSwapPage();
+      window.__okxDemo = demo;
+    </script>
+  </body>
+</html>

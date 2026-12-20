@@ -388,6 +388,19 @@ WS 推送里坏帧不影响同帧其它 topic；REST 轮询里解析失败计入
 `createRecordParser(schema, { onInvalid: 'skip', onError })`，或让 `refine` / `transform` 返回 null。
 `parser.snapshot` 不存在且未给 `fallback.parse` 时，该 topic 不参与 REST 降级轮询。
 
+**同一套机制兼容两种真实协议**（两个示例页只写各自的解析器，不碰 hub / fallback / store）：
+
+| 差异点 | Binance USDⓈ-M 合约 | OKX v5 永续 | 落在哪个抽象上 |
+|---|---|---|---|
+| REST 包装与顺序 | 裸 12 元组数组、时间升序 | `{ code:'0', data:[...] }`、**最新在前** | `createCandleParser.rows`（OKX 反转） |
+| 蜡烛字段 | WS `k` 对象与 REST 12 元组不同；量在 index 5 | WS / REST 同一种 9 元组；量取 `volCcy` index 6 | `createRecordParser`：Binance 写两份、OKX 一份两侧复用 |
+| WS 分组 | `market`（kline/markPrice）/ `public`（depth20）两条连接 | `business`（candle1m）/ `public`（books5/mark-price/funding-rate）两条连接 | 两个 hub，同一套 `RealtimeHub` |
+| 帧包装 | combined `{stream,data}` + 订阅回执 `{result,id}` | `{arg,data}` + `event:'subscribe'` 回执 | `match/message` 里的 unwrap |
+| 批量帧 | kline 单根 | `candle` 一帧可多根且可能倒序 | `message` 返回数组 + 排序后交 hub 批量 `apply` |
+| 盘口 | `depth20@100ms` 20 档全量快照（`seq=u`） | `books5` 5 档全量快照，档位 4 列元组（`seq=seqId`） | 同一个 `createDepthParser`（默认档位取前两列）+ REST `snapshot` |
+| 标记价 / 资金费率 | 自定义 topic + `premiumIndex` REST（形状不同） | WS `mark-price`/`funding-rate` 与 REST `data[0]` 同形 | `attachTopicParser` + 两侧共用 record parser |
+| 心跳 | 浏览器原生 WS ping/pong | 文本 `ping` / `pong` | `clientOptions.encode/decode` + `heartbeat` |
+
 ## 公开 API
 
 | 导出 | 用途 |
@@ -534,6 +547,8 @@ const cross = createCrosshair({
 - `examples/streaming-candles.html` —— 大窗口 K 线流（列存 + 环形缓冲），环形追加 vs 全量 setOption 对比。
 - `examples/binance-futures.html` —— **真实公共行情**（Binance USDⓈ-M 合约 · BTCUSDT 永续 · 1m）：REST 历史 + 两条公共 WS（`market` 流：kline / markPrice@1s；`public` 流：depth20@100ms）+ `createOrderBook` 盘口 + 断网自动 REST 降级 / 恢复重连。页面不配 API Key、只读行情；也带种子数据，网络不可达时仍可打开看交互。
   - 真实联网观测（非门禁）：`node scripts/verify-binance-live.mjs [截图路径]` —— 用 Playwright 真连 Binance 公共接口，断言历史 / K 线 / 标记价 / 盘口 / 断网降级 / 恢复重连全链路，并截图。
+- `examples/okx-swap.html` —— **真实公共行情**（OKX v5 永续 · BTC-USDT-SWAP · 1m）：`business` WS 的 `candle1m` + `public` WS 的 `books5 / mark-price / funding-rate` + REST 历史（`{code,data}` 最新在前）/ 盘口 / 标记价 / 资金费率 + 文本 `ping/pong` 心跳 + 同样的断网 REST 降级 / 恢复重连；与 Binance 页**共用同一套解析抽象**，对照两种完全不同的数据格式。
+  - 真实联网观测（非门禁）：`node scripts/verify-okx-live.mjs [截图路径]`。
 
 ```bash
 npm run build && npx http-server . -p 8102 -c-1

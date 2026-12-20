@@ -1320,8 +1320,9 @@ WS 断开后自动改走 API 轮询。**不配 `options.fallback` 时行为与�
 
 ## 示例页
 
-**本仓只有一个示例页** `examples/terminal.html`（完整交易终端屏）—— 用户明确要求把能力
-整合到一个综合示例里，而不是摊成几个分页（分页版本在 git 历史里，需要时可取回）。
+**示例页目录**：`examples/terminal.html`（综合交易终端屏）、`examples/workbench.html`（多图 / 对比 / 导出 / 预警 / 回放）、
+`examples/streaming-candles.html`（大窗口流式环形缓冲）、`examples/binance-futures.html` 与 `examples/okx-swap.html`
+（两家真实公共行情，共用同一套解析抽象）。历史：早期只有 terminal 一个综合示例，其余是后续按能力/验证需求增加。
 
 它仍然守家族的写法契约：`examples/*.html` 一律「**一页 = 一个类**」，内联脚本里不出现
 模块级 `function` / `let`，成员顺序 `S*T*F*C*(A|M)*`。写法契约的单一来源是
@@ -1379,6 +1380,46 @@ WS 断开后自动改走 API 轮询。**不配 `options.fallback` 时行为与�
     REST 历史 300 根、K 线/标记价/盘口都到位、图表点数与页面模型一致、盘口 DOM 20 行，再走一遍断网降级 / 恢复重连并截图。
   - `e2e/examples-smoke.spec.ts` 目录驱动，会自动带上这个页面（页面自身不 `console.error`、坏响应只在真离线时出现；
     种子数据保证 1.2s 内画布有墨）。
+
+### OKX 永续真实行情示例（`examples/okx-swap.html`，2026-12-20）
+
+与 Binance 示例**同一套实时层 + 解析抽象**的第二个真实协议（BTC-USDT-SWAP · 1m，免 API Key，只读行情），
+用来证明「不同数据格式只写各自解析器，不动 hub / fallback / store」。
+
+- **OKX v5 公共接口（实测口径）**：
+  - REST base `https://www.okx.com`；所有响应 `{ code:'0', msg:'', data:[...] }`（非 0 要当失败处理）；
+  - 蜡烛 `GET /api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1m&limit=300`（max 300）→ **时间倒序（最新在前）**，
+    9 元组 `[ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]`（`vol` 是张/合约量，`volCcy` 是币量 → 页面取 `volCcy`；
+    `confirm` `'0'`=当前未完结 / `'1'`=已完结 → `closed = row[8] === '1'`）。⚠️ 进 `CandleStream` 前必须反转为升序
+    （`createCandleParser.rows` 里 `body.data.slice().reverse()`）。
+  - 盘口 `GET /api/v5/market/books?instId=BTC-USDT-SWAP&sz=5` → `data[0] = { asks, bids, ts, seqId }`；档位
+    `[px, sz, 0, orders]`（4 列），默认 depth level 解析取前两列即可；`seq` 用 `seqId`（缺省退 `ts`）。
+  - 标记价格 `GET /api/v5/public/mark-price?instType=SWAP&instId=...` → `data[0] = { markPx, ts, ... }`；
+    资金费率 `GET /api/v5/public/funding-rate?instId=...` → `data[0] = { fundingRate, fundingTime, nextFundingTime, ... }`
+    ⚠️ 页面显示「下次结算」用 **`fundingTime`**（本期结算时刻，≈3h 后），不是 `nextFundingTime`（下一期，≈11h 后）。
+- **WS 两个端点（443 端口；8443 会收到 `event:notice` 提示即将下线，别再用 8443）**：
+  - 蜡烛（`candle1m`）在 **business**：`wss://ws.okx.com/ws/v5/business`；
+  - 盘口 `books5`、`mark-price`、`funding-rate`（以及 `tickers`）在 **public**：`wss://ws.okx.com/ws/v5/public`。
+    → 同 Binance 一样两条连接、两个 hub（businessHub 只跑 kline；publicHub 跑 depth/mark/funding 三个 topic）。
+  - 订阅 `{ op:'subscribe', args:[{ channel, instId }] }`；回执 `{ event:'subscribe', arg, connId }`，错误 `{ event:'error', code, msg }`
+    —— 都是 `event` 字段，**不是数据帧**（`unwrapEvent` 见 `event !== undefined` 直接丢）。
+  - 推送形状 `{ arg:{ channel, instId }, data:[...] }`；`candle1m` 的 `data` 是**多根数组**（可能多根、顺序不保证）→
+    `message` 里按 `Number(row[0])` 升序排再返回事件数组（hub 支持数组批量 apply）。
+  - `books5`：每条都是前 5 档**全量快照**（`data[0]` 带 `asks/bids/ts/seqId`），按 `snapshot` 事件喂 DepthStore；
+  - `mark-price` / `funding-rate`：WS `data[0]` 与 REST `data[0]` **同形** → 各自一个 `createRecordParser` 在 WS 与 REST 两侧复用。
+  - **心跳**：OKX 是文本 `ping` / `pong`（不是 JSON）。通过 client 选项接入：`encode: (v) => typeof v === 'string' ? v : JSON.stringify(v)`、
+    `decode: (raw) => raw === 'pong' ? null : JSON.parse(raw)`、`heartbeat: { payload:'ping', intervalMs:20000, timeoutMs:50000 }`；
+    `pong` 解码成 null → hub 忽略（client 在解码前已刷新 `lastMessageAt`，看门狗照样被喂到）。
+- **解析对照（同一套抽象，两种写法）**：
+  - 蜡烛：OKX WS/REST **同一种 9 元组** → 一个 `createRecordParser(parseBar)` 通过 `bar` 给 `createCandleParser`，`rows` 只做反转；
+    Binance 则是 WS `k` 对象 + REST 12 元组两个 parser 按 `context.source` 分支。
+  - 深度：同样 `createDepthParser`（OKX 用默认档位解析 + `seqId`；Binance 用 `u`），REST 走 `snapshot`。
+  - mark / funding：OKX 用 `attachTopicParser` 自定义 topic（各自一个 record parser 两侧复用）；Binance 的 mark 也是 `attachTopicParser` 但 WS/REST 两颗映射。
+  - 页面状态与 Binance 页同构：种子 K 线先画 → REST 历史替换 → `mergeBar`（同 x 更新 / 新 x 追加）→ `syncChart`（`setData('k')` + `setData('k__volume')`）
+    → `applyView`（最近 120 根 + 影线量程）；断网按钮同样用 `offline/online` 事件（不要用 `client.close()`，按契约主动关不降级）。
+- **测试**：`e2e/okx-example.spec.ts`（**门禁**，确定性：route REST + routeWebSocket business/public，覆盖倒序反转、9 元组 volCcy、
+  当前根更新、倒序批量帧排序接新根、mark/funding、books5 同帧合并 seqId、断网三路降级回写、恢复重连）；
+  `scripts/verify-okx-live.mjs`（**非门禁**，真实网络：Playwright 真连 OKX，断言 300 根升序、K 线/盘口/标记/资金费率到位、断网降级与恢复重连并截图）。
 
 ## 端口
 

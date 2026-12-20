@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.8] - 2026-12-20
+
+### 新增：OKX 永续公共行情真实数据示例（验证同一套解析机制兼容不同格式）
+
+- `examples/okx-swap.html`：OKX v5 公共行情（BTC-USDT-SWAP · 1m，免 API Key）：REST 历史 300 根（`{code,data}` 最新在前 → `rows` 反转升序）+ 两条公共 WS（`business` 端点 `candle1m`；`public` 端点 `books5` / `mark-price` / `funding-rate`）+ 文本 `ping/pong` 心跳（client `encode/decode` + `heartbeat`）+ `createOrderBook` 5 档盘口 + 标记价/资金费率 + `fallback.apiUrl` 演示断网 REST 降级 / 恢复重连；与 Binance 示例共用同一套解析抽象（未改动 hub / fallback / store）；
+- `scripts/verify-okx-live.mjs`（非门禁）：Playwright 真连 OKX 公共接口，断言 300 根升序历史、K 线 / 盘口 / 标记价 / 资金费率、断网降级回写与恢复重连并截图；
+- `e2e/okx-example.spec.ts`（门禁，确定性）：`page.route` + `page.routeWebSocket` 喂 OKX v5 真实报文形状（9 元组蜡烛 / `{arg,data}` 包装 / 倒序批量帧 / books5 四列档位 / 同形 mark-price & funding-rate / REST 包装），覆盖历史反转、当前根更新、多根倒序接新根、盘口同帧合并、断网三路降级、恢复重连；
+- 文档：README 示例页列表与「同一套机制兼容两种真实协议」对照表（Binance vs OKX 差异 → 各自落在哪个解析钩子）；AGENTS 记录 OKX 接口口径（443 端口、business/public 端点拆分、`confirm`、`volCcy`、`fundingTime`、文本 ping/pong、REST 倒序等）。
+
 ## [0.6.7] - 2026-12-20
 
 ### 新增：实时解析抽象层（WS 推送 + REST 轮询共用，自定义格式可组合）
