@@ -45,6 +45,11 @@ export interface AxisGesturesOptions {
   onContextMenu?: (hit: ValueAxisHit, event: MouseEvent) => void;
   /** 数值轴缩放 / 时间轴平移发生后通知应用（外壳重绘 / 跟盘状态切换）。 */
   onChange?: (kind: 'value-zoom' | 'time-pan') => void;
+  /** 标尺拖拽开始 / 结束（宿主用于切换光标等状态）。 */
+  onDragStart?: (hit: ValueAxisHit) => void;
+  onDragEnd?: () => void;
+  /** 数值标尺双击自适应成功（宿主按需重算刻度密度）。 */
+  onResetValue?: () => void;
 }
 
 export interface AxisGestures {
@@ -112,6 +117,7 @@ export function createAxisGestures(options: AxisGesturesOptions): AxisGestures {
     const scale = beginValueAxisScale(hit.chart, hit.y);
     if (!scale) return;
     drag = { chart: hit.chart, scale };
+    if (options.onDragStart) options.onDragStart(hit);
     if (typeof (host as HTMLElement).setPointerCapture === 'function' && event.pointerId !== undefined) {
       try {
         host.setPointerCapture(event.pointerId);
@@ -145,6 +151,7 @@ export function createAxisGestures(options: AxisGesturesOptions): AxisGestures {
       }
     }
     drag = null;
+    if (options.onDragEnd) options.onDragEnd();
   };
 
   // ---- 双击：数值轴自适应 / 时间轴重置 ----
@@ -154,7 +161,10 @@ export function createAxisGestures(options: AxisGesturesOptions): AxisGestures {
     const hit = valueAxisAt(event.clientX, event.clientY);
     if (hit) {
       event.preventDefault();
-      if (resetAutoScale(hit.chart) && options.onChange) options.onChange('value-zoom');
+      if (resetAutoScale(hit.chart)) {
+        if (options.onChange) options.onChange('value-zoom');
+        if (options.onResetValue) options.onResetValue();
+      }
       return;
     }
     if (timeAxisAt(event.clientX, event.clientY)) {

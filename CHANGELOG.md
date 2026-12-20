@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### 外壳组件迁移：十字准星 + 标尺手势（终端示例页） + 1M bench 脚本
+
+- **`createCrosshair`** 增 `enabled`（切深度图视图时隐藏并忽略指针）与 `vlineClassName / hlineClassName / priceTagClassName / timeTagClassName` 覆盖选项，句柄暴露 `vlineElement / hlineElement / priceTagElement / timeTagElement`；
+- **`createAxisGestures`** 增 `onDragStart / onDragEnd / onResetValue` 回调；
+- `examples/terminal.html`：删除自绘的 `paintPointer`（含磁吸 / 读数标签 / 时间签 / 十字线）与 `onAxisDragStart / onAxisDragMove / onAxisDragEnd / onAxisDblclick / onTrackpadWheel / onAxisWheel`；十字准星改用 `createCrosshair`（class 传 `vline / hline / tag price / tag time`；磁吸取 `readout` 最近 OHLC，读数走 `paneValueLabel`，时间签走 `displayLabel`；`enabled` 绑定 `chartView==='basic'`）；标尺手势改用 `createAxisGestures`（`isBlocked` 绑画线模式，`onDragStart/End` 管光标 `ns-resize`，`onResetValue` 重算刻度密度 + hint，`onChange` 同步 chrome / 时间平移后重排）；准星价签与最新价签避让改由 `syncPriceTagCollision()` 用组件 `pointer()` 计算；
+- **`scripts/bench-1m.mjs`**：Playwright Chromium 本地静态服务 + 1M 根合成 K 线冒烟基准（首次建图渲染、20 次 appendData 均值、画布落墨）；实测 1M 根 `buildMs≈913ms`、`tickAvg≈107ms`（非滚动窗口，仅作观察）、`ink≈286k`。
+
 ### 外壳组件迁移：叠加图例（终端示例页）
 
 - `createSeriesLegend` 增 `itemClassName / swatchClassName / nameClassName / valueClassName` 覆盖选项（终端传 `item / swatch / name / val` 复用 `.pane-title.legend` 原样式），点击切换显隐后自动刷新 `off` 态；

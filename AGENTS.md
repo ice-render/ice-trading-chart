@@ -1372,3 +1372,10 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 
 - 已迁：`createChartKeyboard`、`createSessionLines`、`createExtremaMarkers`、`createPriceLine`、`createSeriesLegend`（本批：terminal 删 `renderPriceLegend` 与容器点击监听；class 用 `item/swatch/name/val` 兼容；值格式化传 `TerminalPage.price`）。
 - 未迁：十字准星、标尺手势。
+
+## 外壳组件迁移完成（2026-12-20 第十九批）
+
+- 已全部迁入库侧：`createChartKeyboard` / `createSessionLines` / `createExtremaMarkers` / `createPriceLine` / `createSeriesLegend` / `createCrosshair` / `createAxisGestures`。
+- 终端页现在的自绘只剩业务：OHLC 抬头（`.ohlc`）、副图图例（volume/indicator 行）、倒计时/行情条、下单与撮合、画线工具条。
+- 准星价签与最新价签的避让：`syncPriceTagCollision(lastY)` 用 `crosshairView.pointer()`（price pane 的 `cp.y`）+ `chrome.ptag.offsetHeight` 判定后切 `chrome.ltag.style.display`。
+- `scripts/bench-1m.mjs`：`node scripts/bench-1m.mjs [count]`，headless Chromium 建图 + appendData 均值 + 落墨；不是门禁测试。
