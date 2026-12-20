@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### 阶梯线图表类型（第十三批）
+
+- 新增 `src/series/StepLineSeries.ts`（继承 `LineSeries`，只换 `doRender`：相邻两点先水平后垂直，`null` 抬笔），注册系列类型 `step_line`；
+- 图表类型注册表新增 `step`（`renderAs: 'step'` → `step_line`，走自定义系列默认 `virtual: true`）；终端示例页类型菜单新增「阶梯线」；
+- 测试：`tests/chart-types.test.ts` 增 step 用例（10 条）；`e2e/chart-types.spec.ts` 增阶梯线切换断言；404 → 405 单测，57 e2e 全绿。
+
 ## [0.6.1] - 2026-12-20
 
 > 示例页接线与内核轴能力：画线面板 16 工具、回放条 UI、真百分比 / 指数 100 / 倒置坐标（内核 `@damoqiongqiu/ice-chart` **0.30.20**）。

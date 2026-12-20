@@ -39,7 +39,7 @@ export function listChartTypes(): ChartTypeDescriptor[] {
   return Array.from(registry.values());
 }
 
-const CUSTOM_TYPES = new Set(['candlestick', 'ohlc_bars', 'hlc_bars', 'columns']);
+const CUSTOM_TYPES = new Set(['candlestick', 'ohlc_bars', 'hlc_bars', 'columns', 'step_line']);
 
 function xOf(raw: any, index: number, series: TradingSeriesOption): unknown {
   const field = series.xField || 'x';
@@ -122,6 +122,7 @@ const BUILTINS: ChartTypeDescriptor[] = [
   { id: 'columns', title: '柱状图', seriesType: 'columns' },
   { id: 'heikin', title: '平均 K 线 (Heikin Ashi)', seriesType: 'candlestick', transformData: heikinAshiData },
   { id: 'line', title: '折线', seriesType: 'line' },
+  { id: 'step', title: '阶梯线', seriesType: 'step_line' },
   { id: 'area', title: '面积', seriesType: 'area' },
   { id: 'line_markers', title: '带标记折线', seriesType: 'line', extraSeries: lineMarkers },
 ];

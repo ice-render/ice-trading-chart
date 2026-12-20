@@ -42,6 +42,7 @@ describe('图表类型注册表', () => {
         'columns',
         'heikin',
         'line',
+        'step',
         'area',
         'line_markers',
       ])
@@ -91,6 +92,10 @@ describe('图表类型注册表', () => {
     expect(line[0].type).toBe('line');
     expect((line[0] as any).virtual).toBeUndefined();
 
+    const step = expandTradingSeries({ id: 'k', type: 'candlestick', data: CANDLES.slice(), renderAs: 'step' });
+    expect(step[0].type).toBe('step_line');
+    expect((step[0] as any).virtual).toBe(true);
+
     const area = expandTradingSeries({ id: 'k', type: 'candlestick', data: CANDLES.slice(), renderAs: 'area' });
     expect(area[0].type).toBe('area');
 
@@ -120,7 +125,7 @@ describe('图表类型注册表', () => {
     expect(plain.series![0].type).toBe('line');
   });
 
-  it.each(['ohlc', 'hlc', 'columns', 'heikin', 'line_markers'] as const)('真实建图并渲染：%s', async (type) => {
+  it.each(['ohlc', 'hlc', 'columns', 'heikin', 'line_markers', 'step'] as const)('真实建图并渲染：%s', async (type) => {
     const canvas = document.createElement('canvas');
     canvas.width = 640;
     canvas.height = 400;
@@ -129,7 +134,7 @@ describe('图表类型注册表', () => {
     try {
       chart = createTradingChart(canvas, optionWith(type));
       await chart.render();
-      const expected = { ohlc: 'ohlc_bars', hlc: 'hlc_bars', columns: 'columns', heikin: 'candlestick', line_markers: 'line' }[type];
+      const expected = { ohlc: 'ohlc_bars', hlc: 'hlc_bars', columns: 'columns', heikin: 'candlestick', line_markers: 'line', step: 'step_line' }[type];
       expect(chart.option.series![0].type).toBe(expected);
       if (type === 'line_markers') expect(chart.option.series).toHaveLength(2);
     } finally {

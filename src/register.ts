@@ -1,6 +1,7 @@
 import { getSeriesTypeFactory, registerSeriesType } from '@damoqiongqiu/ice-chart';
 import { CandlestickSeries } from './series/CandlestickSeries';
 import { ColumnsSeries, HlcBarSeries, OhlcBarSeries } from './series/CandleVariantSeries';
+import { StepLineSeries } from './series/StepLineSeries';
 
 /** 系列类型名。与 ice-chart 0.28 之前的内置名保持一致：用户的 option 不用改。 */
 export const CANDLESTICK_TYPE = 'candlestick';
@@ -17,6 +18,7 @@ export function registerTradingSeries(): void {
     ohlc_bars: (series, props) => new OhlcBarSeries(series, props),
     hlc_bars: (series, props) => new HlcBarSeries(series, props),
     columns: (series, props) => new ColumnsSeries(series, props),
+    step_line: (series, props) => new StepLineSeries(series, props),
   };
   for (const type of Object.keys(factories)) {
     if (getSeriesTypeFactory(type)) continue;
