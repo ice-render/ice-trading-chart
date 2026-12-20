@@ -346,7 +346,7 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createChartLayout({ container, preset, cells, sync })` / `gridDims` | 多图网格（1/2/3/4/6/8 预设，`setGrid / setPreset / resize / syncDomains / chartOf / holderOf / destroy`），默认按时间轴联动 |
 | `buildCompareSeries(main, target, spec)` / `indexTo100` | 对比叠加：`absolute / percent / invert`，按类目对齐缺失给 null；主系列归一 100 |
 | `exportChartCSV(source, opts?)` / `exportChartPNG(chart, opts?)` / `serializeDrawingSVG(svg, w, h)` | CSV 导出、PNG 导出（可把画线 SVG 覆盖层栅格化合成，失败退回画布）、画线 SVG 序列化 |
-| `registerChartType` / `getChartType` / `listChartTypes` / `expandTradingSeries` / `heikinAshiData` | 图表类型注册表：`renderAs` 支持 `candlestick / hollow / ohlc / hlc / columns / heikin / line / area / line_markers`；`transformData` 做数据派生、`extraSeries` 追加辅助系列（带标记折线的散点） |
+| `registerChartType` / `getChartType` / `listChartTypes` / `expandTradingSeries` / `heikinAshiData` | 图表类型注册表：`renderAs` 支持 `candlestick / hollow / ohlc / hlc / columns / heikin / line / step / area / line_markers`；`transformData` 做数据派生、`extraSeries` 追加辅助系列（带标记折线的散点） |
 | `formatMarketTime(value, mode, { timezone, hour12, locale })` / `createTimeFormatter` | 时区感知的时间格式化（date / time / datetime / full；12/24 小时制） |
 | `createSessionCalendar({ timezone, open, close, weekdays, holidays })` | 会话日历：`stateAt(ts)` 给 open / closed / holiday，`isOpen(ts)` 判断交易时段 |
 | 数值轴比例尺 | 内核 `AxisOption`：`type: 'percent'`（相对 `baseValue` 的百分比，真刻度）/ `'indexed'`（基期 100）/ `invert: true`（上下翻转）；交易层 `priceScaleAxis()` 透传，`percentBase()` 取可见首根收盘为基期 |
@@ -455,7 +455,7 @@ npm run build && npx http-server . -p 8102 -c-1
 | 盘口 | 表头（价格 / 数量 / 合计）+ 合计列 + 深度条；**卖盘用跌色、买盘用涨色**；中间价一行放大显示最新价与价差；下面接「最新成交」列表（价格 / 数量 / 时间） |
 | 下单面板 | 全仓 / 逐仓 / 杠杆胶囊 + 限价 / 市价选项卡 + 委托价格（USDT，带「最优价」）+ 数量（SYN）+ **按可用保证金百分比的菱形滑杆** + 杠杆滑杆 + 止盈止损 / 只减仓 + 买入做多 / 卖出做空 |
 | 账户面板 | 保证金比率 / 维持保证金 / 保证金余额（跟着持仓与杠杆走）+ 划转 / 买币 / 兑换 |
-| 图表类型 | 蜡烛 / 空心蜡烛 / 美国线 / 收盘线 / 柱状 / 平均 K 线 / 折线 / 面积 / 带标记折线（`renderAs`：只换渲染，影线量程、成交量、抬头与提示框照旧按 K 线算） |
+| 图表类型 | 蜡烛 / 空心蜡烛 / 美国线 / 收盘线 / 柱状 / 平均 K 线 / 折线 / 阶梯线 / 面积 / 带标记折线（`renderAs`：只换渲染，影线量程、成交量、抬头与提示框照旧按 K 线算） |
 | 价格轴右键菜单 | 在右侧标尺上右键：自动量程 / 线性坐标 / 对数坐标 / **百分比**（真刻度：相对可见窗口第一根收盘的基期，刻度落在整齐百分比上，`type:'percent'`）/ **指数 100**（`type:'indexed'`）/ **倒置坐标**（`invert`）；需内核 `ice-chart` 的 `TransformScale`（本仓本地已 npm link 到 `../ice-chart`，上游发布后写进依赖下限） |
 | 指标参数 | 「指标」面板里可直接改 MACD 12/26/9、RSI 14、MA(7,25)、EMA(12,26)、BOLL(20)；改完副图、图例、抬头立刻跟着走。面板已接入指标控制器：内置 23 个指标（原有 5 个 + 18 个新增）全部可开关，多个副图指标可并存于同一块 pane |
 | 左边缘图标条 | 画线工具（趋势线 / 水平线 / 垂直线 / 区间矩形 + 删除选中 / 清空）竖排在图表左边缘，选中态高亮，Esc 退出；工具条「画线」面板另含库侧 16 个工具（射线 / 延长线 / 水平射线 / 十字线 / 平行通道 / 斐波那契回撤与扩展 / 椭圆 / 箭头 / 文字 / 测量 / 多空仓位） |

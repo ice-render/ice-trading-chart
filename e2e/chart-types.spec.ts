@@ -35,6 +35,8 @@ test.describe('图表类型注册表（终端示例页）', () => {
     expect((await priceSeries(page))[0].type).toBe('hlc_bars');
     await pickType(page, 'columns');
     expect((await priceSeries(page))[0].type).toBe('columns');
+    await pickType(page, 'step');
+    expect((await priceSeries(page))[0].type).toBe('step_line');
   });
 
   test('Heikin Ashi 派生数据仍保持 candlestick；带标记折线多一条散点', async ({ page }) => {

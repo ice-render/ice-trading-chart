@@ -1520,7 +1520,7 @@
             return { ...series, renderAs: this.chartType, color: this.upColor, lineWidth: 1.4 };
           }
           // 库侧图表类型注册表里的其它类型：带标记折线 / 美国线 / 收盘线 / 柱状 / 平均 K 线
-          if (['ohlc', 'hlc', 'columns', 'heikin', 'line_markers'].indexOf(this.chartType) >= 0) {
+          if (['ohlc', 'hlc', 'columns', 'heikin', 'line_markers', 'step'].indexOf(this.chartType) >= 0) {
             return { ...series, renderAs: this.chartType };
           }
           return series;
@@ -2687,6 +2687,7 @@
             { id: 'columns', label: '柱状' },
             { id: 'heikin', label: '平均 K 线' },
             { id: 'line', label: '折线' },
+            { id: 'step', label: '阶梯线' },
             { id: 'area', label: '面积' },
             { id: 'line_markers', label: '带标记折线' },
           ];
@@ -4389,6 +4390,7 @@
             columns: '柱状',
             heikin: '平均 K 线',
             line: '折线',
+            step: '阶梯线',
             area: '面积',
             line_markers: '带标记折线',
           }[this.chartType] || this.chartType;
