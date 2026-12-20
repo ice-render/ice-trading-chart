@@ -136,6 +136,40 @@
         static FALLBACK_GRACE_MS = 1500;
         static FALLBACK_INTERVAL_MS = 3000;
         static DEPTH_LEVELS = 10;
+        /** WS `kline` 的 `k` 对象 → 规范 K 线（声明式字段映射，restBar 同一个思路）。 */
+        static parseWsBar = ICETradingChart.createRecordParser({
+          x: { from: 't', parse: (value) => String(ICETradingChart.parseTimestamp(value, 'ms')), required: true },
+          at: { from: 't', parse: (value) => ICETradingChart.parseTimestamp(value, 'ms'), required: true },
+          o: { from: 'o', parse: ICETradingChart.parseNumber, required: true },
+          h: { from: 'h', parse: ICETradingChart.parseNumber, required: true },
+          l: { from: 'l', parse: ICETradingChart.parseNumber, required: true },
+          c: { from: 'c', parse: ICETradingChart.parseNumber, required: true },
+          v: { from: 'v', parse: (value) => ICETradingChart.parseNumber(value) ?? 0 },
+        });
+        /** REST `/fapi/v1/klines` 的 12 元组 → 规范 K 线（x 用开盘毫秒串，字典序即时间序）。 */
+        static parseRestBar = ICETradingChart.createRecordParser({
+          x: { from: '[0]', parse: (value) => String(ICETradingChart.parseTimestamp(value, 'ms')), required: true },
+          at: { from: '[0]', parse: (value) => ICETradingChart.parseTimestamp(value, 'ms'), required: true },
+          o: { from: '[1]', parse: ICETradingChart.parseNumber, required: true },
+          h: { from: '[2]', parse: ICETradingChart.parseNumber, required: true },
+          l: { from: '[3]', parse: ICETradingChart.parseNumber, required: true },
+          c: { from: '[4]', parse: ICETradingChart.parseNumber, required: true },
+          v: { from: '[5]', parse: (value) => ICETradingChart.parseNumber(value) ?? 0 },
+        });
+        /** WS `markPriceUpdate` → 标记价格视图模型。 */
+        static parseWsMark = ICETradingChart.createRecordParser({
+          markPrice: { from: 'p', parse: ICETradingChart.parseNumber, required: true },
+          indexPrice: { from: 'i', parse: ICETradingChart.parseNumber, required: true },
+          fundingRate: { from: 'r', parse: ICETradingChart.parseNumber, required: true },
+          nextFundingTime: { from: 'T', parse: ICETradingChart.parseNumber, required: true },
+        });
+        /** REST `/fapi/v1/premiumIndex` → 同一视图模型（与 WS 侧共用一个 `apply`）。 */
+        static parseRestMark = ICETradingChart.createRecordParser({
+          markPrice: { from: 'markPrice', parse: ICETradingChart.parseNumber, required: true },
+          indexPrice: { from: 'indexPrice', parse: ICETradingChart.parseNumber, required: true },
+          fundingRate: { from: 'lastFundingRate', parse: ICETradingChart.parseNumber, required: true },
+          nextFundingTime: { from: 'nextFundingTime', parse: ICETradingChart.parseNumber, required: true },
+        });
 
         static pad2(n) {
           return String(n).padStart(2, '0');
@@ -154,28 +188,6 @@
           return `${BinanceFuturesPage.pad2(d.getMonth() + 1)}-${BinanceFuturesPage.pad2(d.getDate())} ${BinanceFuturesPage.pad2(
             d.getHours()
           )}:${BinanceFuturesPage.pad2(d.getMinutes())}`;
-        }
-
-        /** REST `/fapi/v1/klines` 的 12 元组 → CandleDatum（x 用开盘时间毫秒串，字典序即时间序）。 */
-        static mapKline(row) {
-          const t = Number(row[0]);
-          return { x: String(t), at: t, o: Number(row[1]), h: Number(row[2]), l: Number(row[3]), c: Number(row[4]), v: Number(row[5]) };
-        }
-
-        /** WS `kline` 事件的 `k` 对象 → CandleDatum。 */
-        static mapWsKline(k) {
-          const t = Number(k.t);
-          return { x: String(t), at: t, o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c), v: Number(k.v) };
-        }
-
-        static normalizeLevels(levels) {
-          const out = [];
-          for (const level of levels || []) {
-            const price = Number(Array.isArray(level) ? level[0] : level && level.price);
-            const size = Number(Array.isArray(level) ? level[1] : level && level.size);
-            if (isFinite(price) && isFinite(size)) out.push({ price, size });
-          }
-          return out;
         }
 
         /** 合并流消息是 `{ stream, data }`；订阅回执 `{ result: null, id }` 直接丢。 */
@@ -266,7 +278,23 @@
         }
 
         klineTopic() {
-          const page = this;
+          const parser = ICETradingChart.createCandleParser({
+            match: (message) => {
+              const msg = BinanceFuturesPage.unwrap(message);
+              return !!msg && msg.e === 'kline';
+            },
+            message: (message) => {
+              const msg = BinanceFuturesPage.unwrap(message);
+              if (!msg || !msg.k || String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
+              return { key: `${msg.s}:${msg.k.i}`, bar: msg.k, closed: msg.k.x === true };
+            },
+            // 同一份字段映射：WS 的 k 对象与 REST 的 12 元组按 source 分支；REST 快照自动复用 `bar`
+            bar: (raw, context) =>
+              context.source === 'ws'
+                ? BinanceFuturesPage.parseWsBar(raw, undefined)
+                : BinanceFuturesPage.parseRestBar(raw, undefined),
+            rows: (body) => (Array.isArray(body) ? body : null),
+          });
           return ICETradingChart.createCandleTopic({
             name: 'kline',
             keyOf: (params) => `${params.symbol}:${params.interval}`,
@@ -280,13 +308,7 @@
               params: [`${params.symbol.toLowerCase()}@kline_${params.interval}`],
               id: 'kline',
             }),
-            decode: (message) => {
-              const msg = BinanceFuturesPage.unwrap(message);
-              if (!msg || msg.e !== 'kline' || !msg.k) return null;
-              if (String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
-              const k = msg.k;
-              return { key: `${msg.s}:${k.i}`, bar: BinanceFuturesPage.mapWsKline(k), closed: k.x === true };
-            },
+            parser,
             fallback: {
               path: (params, ctx) =>
                 ICETradingChart.resolveApiUrl(
@@ -295,54 +317,60 @@
                     BinanceFuturesPage.HISTORY_LIMIT
                   }`
                 ),
-              parse: (body) => ({ bars: (Array.isArray(body) ? body : []).map(BinanceFuturesPage.mapKline) }),
             },
           });
         }
 
         markTopic() {
-          return {
-            name: 'mark',
-            keyOf: (params) => params.symbol,
-            subscribe: (params) => ({
-              method: 'SUBSCRIBE',
-              params: [`${params.symbol.toLowerCase()}@markPrice@1s`],
-              id: 'mark',
-            }),
-            unsubscribe: (params) => ({
-              method: 'UNSUBSCRIBE',
-              params: [`${params.symbol.toLowerCase()}@markPrice@1s`],
-              id: 'mark',
-            }),
-            decode: (message) => {
+          const parser = {
+            message: (message) => {
               const msg = BinanceFuturesPage.unwrap(message);
               if (!msg || msg.e !== 'markPriceUpdate') return null;
               if (String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
-              return {
-                key: msg.s,
-                payload: {
-                  markPrice: Number(msg.p),
-                  indexPrice: Number(msg.i),
-                  fundingRate: Number(msg.r),
-                  nextFundingTime: Number(msg.T),
-                },
-              };
+              return { key: msg.s, payload: BinanceFuturesPage.parseWsMark(msg, undefined) };
             },
-            apply: (_store, payload) => ({ data: payload, kind: 'update' }),
-            fallback: {
-              path: (params, ctx) =>
-                ICETradingChart.resolveApiUrl(ctx.baseUrl, `/fapi/v1/premiumIndex?symbol=${encodeURIComponent(params.symbol)}`),
-              parse: (body) => ({
-                markPrice: Number(body.markPrice),
-                indexPrice: Number(body.indexPrice),
-                fundingRate: Number(body.lastFundingRate),
-                nextFundingTime: Number(body.nextFundingTime),
-              }),
-            },
+            snapshot: (body) => BinanceFuturesPage.parseRestMark(body, undefined),
           };
+          return ICETradingChart.attachTopicParser(
+            {
+              name: 'mark',
+              keyOf: (params) => params.symbol,
+              subscribe: (params) => ({
+                method: 'SUBSCRIBE',
+                params: [`${params.symbol.toLowerCase()}@markPrice@1s`],
+                id: 'mark',
+              }),
+              unsubscribe: (params) => ({
+                method: 'UNSUBSCRIBE',
+                params: [`${params.symbol.toLowerCase()}@markPrice@1s`],
+                id: 'mark',
+              }),
+              apply: (_store, payload) => ({ data: payload, kind: 'update' }),
+              fallback: {
+                path: (params, ctx) =>
+                  ICETradingChart.resolveApiUrl(ctx.baseUrl, `/fapi/v1/premiumIndex?symbol=${encodeURIComponent(params.symbol)}`),
+              },
+            },
+            parser
+          );
         }
 
         depthTopic() {
+          const parser = ICETradingChart.createDepthParser({
+            match: (message) => {
+              const msg = BinanceFuturesPage.unwrap(message);
+              return !!msg && msg.e === 'depthUpdate';
+            },
+            message: (message) => {
+              const msg = BinanceFuturesPage.unwrap(message);
+              if (!msg || !Array.isArray(msg.b) || !Array.isArray(msg.a)) return null;
+              if (String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
+              // depth20@100ms：每条都带完整前 20 档（U/u/pu 只是增量编号）→ 按快照事件解析；
+              // 默认档位解析认 [price, qty] 元组。
+              return { key: msg.s, type: 'snapshot', seq: msg.u, bids: msg.b, asks: msg.a };
+            },
+            snapshot: (body) => ({ seq: body.lastUpdateId, bids: body.bids, asks: body.asks }),
+          });
           return ICETradingChart.createDepthTopic({
             name: 'depth',
             keyOf: (params) => params.symbol,
@@ -357,21 +385,7 @@
               id: 'depth',
             }),
             depth: BinanceFuturesPage.DEPTH_LEVELS,
-            decode: (message) => {
-              const msg = BinanceFuturesPage.unwrap(message);
-              if (!msg || msg.e !== 'depthUpdate' || !Array.isArray(msg.b) || !Array.isArray(msg.a)) return null;
-              if (String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
-              // depth20@100ms：每条都带完整前 20 档（U/u/pu 只是增量编号）→ 直接按快照消息喂 DepthStore
-              return {
-                key: msg.s,
-                message: {
-                  type: 'snapshot',
-                  seq: Number(msg.u),
-                  bids: BinanceFuturesPage.normalizeLevels(msg.b),
-                  asks: BinanceFuturesPage.normalizeLevels(msg.a),
-                },
-              };
-            },
+            parser,
             fallback: {
               path: (params, ctx) =>
                 ICETradingChart.resolveApiUrl(
@@ -448,7 +462,7 @@
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const rows = await res.json();
             if (!Array.isArray(rows) || !rows.length) throw new Error('响应为空');
-            const bars = rows.map(BinanceFuturesPage.mapKline);
+            const bars = rows.map((row) => BinanceFuturesPage.parseRestBar(row, undefined));
             this.bars = bars;
             this.stats.historySource = 'binance';
             this.stats.historyLoaded = true;

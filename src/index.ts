@@ -84,6 +84,8 @@ export type {
   DepthTopicParams,
   PositionTopicOptions,
   RealtimeChange,
+  RealtimeDecoded,
+  RealtimeDecodeResult,
   RealtimeFallbackOptions,
   RealtimeFallbackState,
   RealtimeHub,
@@ -91,6 +93,49 @@ export type {
   RealtimeTopic,
   RealtimeTopicFallback,
 } from './realtime/hub';
+export {
+  RealtimeParseError,
+  asArray,
+  attachTopicParser,
+  createRecordParser,
+  getPath,
+  maybeJson,
+  parseNumber,
+  parseRows,
+  parseTimestamp,
+} from './realtime/parse';
+export type {
+  FieldReader,
+  FieldSpec,
+  ParsedPayload,
+  ParserMessageResult,
+  RecordParser,
+  RecordParserOptions,
+  RecordSchema,
+  TimeUnit,
+  TopicParser,
+} from './realtime/parse';
+export {
+  createCandleParser,
+  createDepthParser,
+  createPositionParser,
+  parseDepthLevel,
+  parseDepthLevels,
+} from './realtime/parsers';
+export type {
+  CandleParser,
+  CandleParserSpec,
+  CandlePayload,
+  CandleRawEvent,
+  DepthParser,
+  DepthParserSpec,
+  DepthRawEvent,
+  ParserItemContext,
+  PositionParser,
+  PositionParserSpec,
+  PositionPayload,
+  PositionRawEvent,
+} from './realtime/parsers';
 export {
   BOLL_INDICATOR,
   BUILTIN_INDICATORS,

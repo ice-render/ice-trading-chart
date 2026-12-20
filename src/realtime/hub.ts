@@ -1,8 +1,10 @@
 import { createRealtimeClient } from './client';
 import type { RealtimeClient, RealtimeClientOptions, RealtimeState } from './client';
 import { createCandleStream, createDepthStore, createPositionStore } from './topics';
-import type { CandleStream, DepthStore, PositionStore } from './topics';
+import type { CandleStream, DepthMessage, DepthStore, PositionStore } from './topics';
 import type { CandleDatum } from '../types';
+import { attachTopicParser } from './parse';
+import type { CandleParser, CandlePayload, DepthParser, PositionParser, PositionPayload } from './parsers';
 
 /**
  * **实时行情中枢**：把「一条连接 + 一组 topic」组装成应用真正好用的东西。
@@ -120,6 +122,19 @@ function normalizeDepthLevels(input: any): Array<{ price: number; size: number }
   return out;
 }
 
+/** 解出的一条带 key 载荷（`topic:key` 里的 key 是 topic 内 key）。 */
+export interface RealtimeDecoded<TPayload = any> {
+  key: string;
+  payload: TPayload;
+}
+
+/**
+ * `decode` 的返回：**单条、数组（一帧多事件 / 多 key 批量报）或 null（不是本 topic 的报文）**。
+ * 数组用于批量推送（如一个帧里多根 K 线 / 多个频道的更新）—— hub 会按顺序逐条走 `apply` +
+ * 按帧合并（同一个 key 一帧内仍只通知最后一次）。
+ */
+export type RealtimeDecodeResult<TPayload = any> = RealtimeDecoded<TPayload> | RealtimeDecoded<TPayload>[] | null;
+
 export interface RealtimeTopic<TParams = any, TData = any> {
   /** topic 名（'kline' / 'depth' / 'positions' …）。 */
   name: string;
@@ -130,11 +145,11 @@ export interface RealtimeTopic<TParams = any, TData = any> {
   /** 退订报文（可选；不给就只「不再处理」其消息）。 */
   unsubscribe?(params: TParams): unknown;
   /**
-   * 报文 → 「属于哪个 key、payload 是什么」。
+   * 报文 → 「属于哪个 key、payload 是什么」（单条 / 数组 / null）。
    *
    * 不是本 topic 的报文返回 `null`（一个连接上多路复用的时候，这里就是分流点）。
    */
-  decode(message: unknown): { key: string; payload: any } | null;
+  decode(message: unknown): RealtimeDecodeResult;
   /** 初始 store（不给就用 `undefined` 起）。 */
   initial?(): TData;
   /** 把 payload 并进 store，返回新的 store 与这次变更的类型。 */
@@ -424,7 +439,7 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
 
   function handleMessage(message: unknown) {
     for (const topic of topics.values()) {
-      let decoded: { key: string; payload: any } | null = null;
+      let decoded: RealtimeDecodeResult;
       try {
         decoded = topic.decode(message);
       } catch (error) {
@@ -432,11 +447,16 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
         continue;
       }
       if (!decoded) continue;
-      const fullKey = `${topic.name}:${decoded.key}`;
-      const entry = subscriptions.get(fullKey);
-      // 没订阅过的 key 直接丢：多路复用连接上常收到别人的频道
-      if (!entry) continue;
-      applyPayload(topic, fullKey, decoded.key, entry.params, decoded.payload);
+      const items = Array.isArray(decoded) ? decoded : [decoded];
+      for (const item of items) {
+        if (!item || item.key === undefined || item.key === null) continue;
+        const localKey = String(item.key);
+        const fullKey = `${topic.name}:${localKey}`;
+        const entry = subscriptions.get(fullKey);
+        // 没订阅过的 key 直接丢：多路复用连接上常收到别人的频道
+        if (!entry) continue;
+        applyPayload(topic, fullKey, localKey, entry.params, item.payload);
+      }
     }
   }
 
@@ -743,14 +763,46 @@ export interface CandleTopicOptions {
   /** 退订报文（可选）。 */
   unsubscribe?: (params: CandleTopicParams) => unknown;
   /**
-   * 报文 → `{ key, payload }`：payload 是 `{ bar, closed? }`。
-   * 不是 K 线报文返回 `null`。
+   * **旧写法**：WS 报文 → `{ key, bar, closed? }`（也支持数组：一帧多根）。给了 `parser` 时不生效。
    */
-  decode: (message: unknown) => { key: string; bar: CandleDatum; closed?: boolean } | null;
+  decode?: (
+    message: unknown
+  ) =>
+    | { key: string; bar: CandleDatum; closed?: boolean }
+    | Array<{ key: string; bar: CandleDatum; closed?: boolean }>
+    | null;
+  /**
+   * **新写法（推荐）**：统一解析器（`createCandleParser`），同时接管 WS 帧（`message`）与
+   * REST 快照（`snapshot`）。与旧 `decode` 二选一。
+   */
+  parser?: CandleParser<CandleTopicParams>;
   /** 内存里最多留多少根，默认 20000。 */
   limit?: number;
-  /** REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/kline?symbol=&interval=`，默认解析 `[...]` / `{ bars }` / `{ data }`。 */
+  /**
+   * REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/kline?symbol=&interval=`，
+   * 默认解析 `[...]` / `{ bars }` / `{ data }`。用 `parser` 时默认解析改为 `parser.snapshot`
+   * （`parser.snapshot` 也没有就不参与降级轮询）。`path` 给字符串替换路径、query 仍自动补。
+   */
   fallback?: RealtimeTopicFallback<CandleTopicParams>;
+}
+
+function defaultCandleFallbackPath(
+  customPath: RealtimeTopicFallback<CandleTopicParams>['path'] | undefined,
+  params: CandleTopicParams,
+  context: { baseUrl: string }
+): string {
+  if (typeof customPath === 'function') return customPath(params, context);
+  const url = resolveApiUrl(context.baseUrl, customPath !== undefined ? String(customPath) : '/kline');
+  return appendQuery(url, encodeQuery(params as any, ['symbol', 'interval']));
+}
+
+function defaultCandleFallbackParse(body: any): any {
+  const data = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+  const list = Array.isArray(body) ? body : Array.isArray(data?.bars) ? data.bars : Array.isArray(data?.data) ? data.data : null;
+  if (!list) {
+    throw new Error('[ice-trading-chart] fallback kline 响应不是 K 线数组（期望 [...] / { bars: [...] } / { data: [...] }）');
+  }
+  return { bars: list };
 }
 
 /** K 线 topic：store 是 `CandleStream`（就地改 / 收盘 / 追新 / 乱序丢弃都在它里面）。 */
@@ -760,43 +812,64 @@ export function createCandleTopic(
   const name = options.name || 'kline';
   const keyOf = options.keyOf || ((params: CandleTopicParams) => `${params.symbol}:${params.interval}`);
   const customFallback = options.fallback;
-  const fallback: RealtimeTopicFallback<CandleTopicParams> = {
-    path: (params, context) => {
-      const raw = customFallback?.path;
-      if (typeof raw === 'function') return raw(params, context);
-      const url = resolveApiUrl(context.baseUrl, raw !== undefined ? String(raw) : '/kline');
-      return appendQuery(url, encodeQuery(params as any, ['symbol', 'interval']));
-    },
-    parse: (body, context) => {
-      if (customFallback?.parse) return customFallback.parse(body, context);
-      const data = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
-      const list = Array.isArray(body) ? body : Array.isArray(data?.bars) ? data.bars : Array.isArray(data?.data) ? data.data : null;
-      if (!list) {
-        throw new Error('[ice-trading-chart] fallback kline 响应不是 K 线数组（期望 [...] / { bars: [...] } / { data: [...] }）');
+  const parser = options.parser;
+  const legacyDecode = options.decode;
+  if (!parser && !legacyDecode) {
+    throw new Error('[ice-trading-chart] createCandleTopic 需要 decode 或 parser（解析 WS 报文 / REST 响应）');
+  }
+  const base = {
+    name,
+    keyOf,
+    subscribe: (params: CandleTopicParams) => options.subscribe(params),
+    unsubscribe: options.unsubscribe ? (params: CandleTopicParams) => options.unsubscribe!(params) : undefined,
+    initial: () => createCandleStream({ limit: options.limit }),
+    apply: (stream: CandleStream | undefined, payload: CandlePayload) => {
+      const data = stream || createCandleStream({ limit: options.limit });
+      // REST 降级快照：按 x 去重合并（`load` 与 WS 的逐根 `apply` 同一份 store）
+      if (payload && Array.isArray((payload as any).bars)) {
+        data.load((payload as any).bars);
+        return { data, kind: 'load' };
       }
-      return { bars: list };
+      const event = data.apply((payload as any).bar, (payload as any).closed === true);
+      return { data, kind: event.type };
     },
+  };
+  if (parser) {
+    const canFallback = typeof parser.snapshot === 'function' || !!(customFallback && customFallback.parse);
+    const fallback = canFallback
+      ? {
+          path: (params: CandleTopicParams, context: { baseUrl: string }) =>
+            defaultCandleFallbackPath(customFallback?.path, params, context),
+          ...(customFallback?.parse ? { parse: customFallback.parse } : {}),
+          ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+        }
+      : undefined;
+    return attachTopicParser<CandleTopicParams, CandlePayload, CandleStream>(
+      { ...base, ...(fallback ? { fallback } : {}) },
+      parser
+    );
+  }
+  const fallback: RealtimeTopicFallback<CandleTopicParams> = {
+    path: (params, context) => defaultCandleFallbackPath(customFallback?.path, params, context),
+    parse: customFallback?.parse || defaultCandleFallbackParse,
     ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
   };
   return {
-    name,
-    keyOf,
-    subscribe: (params) => options.subscribe(params),
-    unsubscribe: options.unsubscribe ? (params) => options.unsubscribe!(params) : undefined,
-    initial: () => createCandleStream({ limit: options.limit }),
+    ...base,
     decode: (message) => {
-      const hit = options.decode(message);
-      return hit ? { key: hit.key, payload: { bar: hit.bar, closed: hit.closed === true } } : null;
-    },
-    apply: (stream, payload) => {
-      const data = stream || createCandleStream({ limit: options.limit });
-      // REST 降级快照：按 x 去重合并（`load` 与 WS 的逐根 `apply` 同一份 store）
-      if (payload && Array.isArray(payload.bars)) {
-        data.load(payload.bars);
-        return { data, kind: 'load' };
+      const hit = legacyDecode!(message);
+      if (!hit) return null;
+      const list = Array.isArray(hit) ? hit : [hit];
+      const out: RealtimeDecoded<any>[] = [];
+      for (const item of list) {
+        if (!item || item.key === undefined || item.key === null) continue;
+        out.push({
+          key: String(item.key),
+          payload: item.closed === true ? { bar: item.bar, closed: true } : { bar: item.bar },
+        });
       }
-      const event = data.apply(payload.bar, payload.closed === true);
-      return { data, kind: event.type };
+      if (!out.length) return null;
+      return out.length === 1 ? out[0] : out;
     },
     fallback,
   };
@@ -812,12 +885,48 @@ export interface DepthTopicOptions {
   keyOf?: (params: DepthTopicParams) => string;
   subscribe: (params: DepthTopicParams) => unknown;
   unsubscribe?: (params: DepthTopicParams) => unknown;
-  /** 报文 → `{ key, message }`（message 是 `DepthMessage`：快照或增量）。 */
-  decode: (message: unknown) => { key: string; message: any } | null;
+  /** **旧写法**：报文 → `{ key, message }`（message 是 `DepthMessage`：快照或增量）；支持数组。给了 `parser` 时不生效。 */
+  decode?: (message: unknown) => { key: string; message: any } | Array<{ key: string; message: any }> | null;
+  /** **新写法（推荐）**：统一解析器（`createDepthParser`），WS 快照/增量与 REST 快照共用档位解析。 */
+  parser?: DepthParser<DepthTopicParams>;
   /** 每侧留多少档，默认 50。 */
   depth?: number;
-  /** REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/depth?symbol=`，默认解析 `{ bids, asks, seq }`。 */
+  /** REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/depth?symbol=`，默认解析 `{ bids, asks, seq }`。用 `parser` 时默认解析改为 `parser.snapshot`。 */
   fallback?: RealtimeTopicFallback<DepthTopicParams>;
+}
+
+function defaultDepthFallbackPath(
+  customPath: RealtimeTopicFallback<DepthTopicParams>['path'] | undefined,
+  params: DepthTopicParams,
+  context: { baseUrl: string }
+): string {
+  if (typeof customPath === 'function') return customPath(params, context);
+  const url = resolveApiUrl(context.baseUrl, customPath !== undefined ? String(customPath) : '/depth');
+  return appendQuery(url, encodeQuery(params as any, ['symbol']));
+}
+
+function defaultDepthFallbackParse(body: any): any {
+  const src =
+    body && typeof body === 'object' && (body as any).data && typeof (body as any).data === 'object' && !Array.isArray((body as any).data)
+      ? (body as any).data
+      : body;
+  if (!src || typeof src !== 'object') {
+    throw new Error('[ice-trading-chart] fallback depth 响应必须是对象（期望 { bids, asks, seq }）');
+  }
+  const bidsRaw = (src as any).bids;
+  const asksRaw = (src as any).asks;
+  if (!Array.isArray(bidsRaw) && !Array.isArray(asksRaw)) {
+    throw new Error('[ice-trading-chart] fallback depth 响应缺少 bids / asks');
+  }
+  const seqRaw = (src as any).seq ?? (src as any).lastUpdateId ?? (src as any).lastSeq ?? 0;
+  const seq = Number(seqRaw);
+  if (!isFinite(seq)) throw new Error('[ice-trading-chart] fallback depth 响应的 seq 不是有效数字');
+  return {
+    type: 'snapshot',
+    seq,
+    bids: normalizeDepthLevels(bidsRaw),
+    asks: normalizeDepthLevels(asksRaw),
+  };
 }
 
 /** 深度 topic：store 是 `DepthStore`（快照 + 增量 + 序列号对账，跳号报 `resync`）。 */
@@ -825,53 +934,56 @@ export function createDepthTopic(options: DepthTopicOptions): RealtimeTopic<Dept
   const name = options.name || 'depth';
   const keyOf = options.keyOf || ((params: DepthTopicParams) => params.symbol);
   const customFallback = options.fallback;
-  const fallback: RealtimeTopicFallback<DepthTopicParams> = {
-    path: (params, context) => {
-      const raw = customFallback?.path;
-      if (typeof raw === 'function') return raw(params, context);
-      const url = resolveApiUrl(context.baseUrl, raw !== undefined ? String(raw) : '/depth');
-      return appendQuery(url, encodeQuery(params as any, ['symbol']));
-    },
-    parse: (body, context) => {
-      if (customFallback?.parse) return customFallback.parse(body, context);
-      const src =
-        body && typeof body === 'object' && (body as any).data && typeof (body as any).data === 'object' && !Array.isArray((body as any).data)
-          ? (body as any).data
-          : body;
-      if (!src || typeof src !== 'object') {
-        throw new Error('[ice-trading-chart] fallback depth 响应必须是对象（期望 { bids, asks, seq }）');
-      }
-      const bidsRaw = (src as any).bids;
-      const asksRaw = (src as any).asks;
-      if (!Array.isArray(bidsRaw) && !Array.isArray(asksRaw)) {
-        throw new Error('[ice-trading-chart] fallback depth 响应缺少 bids / asks');
-      }
-      const seqRaw = (src as any).seq ?? (src as any).lastUpdateId ?? (src as any).lastSeq ?? 0;
-      const seq = Number(seqRaw);
-      if (!isFinite(seq)) throw new Error('[ice-trading-chart] fallback depth 响应的 seq 不是有效数字');
-      return {
-        type: 'snapshot',
-        seq,
-        bids: normalizeDepthLevels(bidsRaw),
-        asks: normalizeDepthLevels(asksRaw),
-      };
-    },
-    ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
-  };
-  return {
+  const parser = options.parser;
+  const legacyDecode = options.decode;
+  if (!parser && !legacyDecode) {
+    throw new Error('[ice-trading-chart] createDepthTopic 需要 decode 或 parser（解析 WS 报文 / REST 响应）');
+  }
+  const base = {
     name,
     keyOf,
-    subscribe: (params) => options.subscribe(params),
-    unsubscribe: options.unsubscribe ? (params) => options.unsubscribe!(params) : undefined,
+    subscribe: (params: DepthTopicParams) => options.subscribe(params),
+    unsubscribe: options.unsubscribe ? (params: DepthTopicParams) => options.unsubscribe!(params) : undefined,
     initial: () => createDepthStore({ depth: options.depth }),
-    decode: (message) => {
-      const hit = options.decode(message);
-      return hit ? { key: hit.key, payload: hit.message } : null;
-    },
-    apply: (store, payload) => {
+    apply: (store: DepthStore | undefined, payload: DepthMessage) => {
       const data = store || createDepthStore({ depth: options.depth });
       const event = data.apply(payload);
       return { data, kind: event.type };
+    },
+  };
+  if (parser) {
+    const canFallback = typeof parser.snapshot === 'function' || !!(customFallback && customFallback.parse);
+    const fallback = canFallback
+      ? {
+          path: (params: DepthTopicParams, context: { baseUrl: string }) =>
+            defaultDepthFallbackPath(customFallback?.path, params, context),
+          ...(customFallback?.parse ? { parse: customFallback.parse } : {}),
+          ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+        }
+      : undefined;
+    return attachTopicParser<DepthTopicParams, DepthMessage, DepthStore>(
+      { ...base, ...(fallback ? { fallback } : {}) },
+      parser
+    );
+  }
+  const fallback: RealtimeTopicFallback<DepthTopicParams> = {
+    path: (params, context) => defaultDepthFallbackPath(customFallback?.path, params, context),
+    parse: customFallback?.parse || defaultDepthFallbackParse,
+    ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+  };
+  return {
+    ...base,
+    decode: (message) => {
+      const hit = legacyDecode!(message);
+      if (!hit) return null;
+      const list = Array.isArray(hit) ? hit : [hit];
+      const out: RealtimeDecoded<any>[] = [];
+      for (const item of list) {
+        if (!item || item.key === undefined || item.key === null) continue;
+        out.push({ key: String(item.key), payload: item.message });
+      }
+      if (!out.length) return null;
+      return out.length === 1 ? out[0] : out;
     },
     fallback,
   };
@@ -883,10 +995,36 @@ export interface PositionTopicOptions {
   keyOf?: (params: unknown) => string;
   subscribe: (params: unknown) => unknown;
   unsubscribe?: (params: unknown) => unknown;
-  /** 报文 → `{ key, positions }`。 */
-  decode: (message: unknown) => { key: string; positions: any } | null;
+  /** **旧写法**：报文 → `{ key, positions }`；支持数组。给了 `parser` 时不生效。 */
+  decode?: (message: unknown) => { key: string; positions: any } | Array<{ key: string; positions: any }> | null;
+  /** **新写法（推荐）**：统一解析器（`createPositionParser`），WS upsert 与 REST 全量快照共用 `item` 映射。 */
+  parser?: PositionParser<unknown>;
   /** REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/positions`，默认解析 `[...]` / `{ positions }` / `{ data }`（整体替换）。 */
   fallback?: RealtimeTopicFallback<unknown>;
+}
+
+function defaultPositionFallbackPath(
+  customPath: RealtimeTopicFallback<unknown>['path'] | undefined,
+  params: unknown,
+  context: { baseUrl: string }
+): string {
+  if (typeof customPath === 'function') return customPath(params, context);
+  return resolveApiUrl(context.baseUrl, customPath !== undefined ? String(customPath) : '/positions');
+}
+
+function defaultPositionFallbackParse(body: any): any {
+  const list = Array.isArray(body)
+    ? body
+    : Array.isArray((body as any)?.positions)
+      ? (body as any).positions
+      : Array.isArray((body as any)?.data)
+        ? (body as any).data
+        : null;
+  if (!list) {
+    throw new Error('[ice-trading-chart] fallback positions 响应不是数组（期望 [...] / { positions: [...] } / { data: [...] }）');
+  }
+  // REST 轮询拿到的是全量快照：整体替换（WS 增量里平掉的仓位在快照里消失）
+  return { positions: list, replace: true };
 }
 
 /** 仓位 topic：store 是 `PositionStore`（按 symbol + 方向 upsert，size<=0 摘掉）。 */
@@ -894,48 +1032,61 @@ export function createPositionTopic(options: PositionTopicOptions): RealtimeTopi
   const name = options.name || 'positions';
   const keyOf = options.keyOf || (() => 'account');
   const customFallback = options.fallback;
-  const fallback: RealtimeTopicFallback<unknown> = {
-    path: (params, context) => {
-      const raw = customFallback?.path;
-      if (typeof raw === 'function') return raw(params, context);
-      return resolveApiUrl(context.baseUrl, raw !== undefined ? String(raw) : '/positions');
-    },
-    parse: (body, context) => {
-      if (customFallback?.parse) return customFallback.parse(body, context);
-      const list = Array.isArray(body)
-        ? body
-        : Array.isArray((body as any)?.positions)
-          ? (body as any).positions
-          : Array.isArray((body as any)?.data)
-            ? (body as any).data
-            : null;
-      if (!list) {
-        throw new Error('[ice-trading-chart] fallback positions 响应不是数组（期望 [...] / { positions: [...] } / { data: [...] }）');
-      }
-      // REST 轮询拿到的是全量快照：整体替换（WS 增量里平掉的仓位在快照里消失）
-      return { positions: list, replace: true };
-    },
-    ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
-  };
-  return {
+  const parser = options.parser;
+  const legacyDecode = options.decode;
+  if (!parser && !legacyDecode) {
+    throw new Error('[ice-trading-chart] createPositionTopic 需要 decode 或 parser（解析 WS 报文 / REST 响应）');
+  }
+  const base = {
     name,
     keyOf,
-    subscribe: (params) => options.subscribe(params),
-    unsubscribe: options.unsubscribe ? (params) => options.unsubscribe!(params) : undefined,
+    subscribe: (params: unknown) => options.subscribe(params),
+    unsubscribe: options.unsubscribe ? (params: unknown) => options.unsubscribe!(params) : undefined,
     initial: () => createPositionStore(),
-    decode: (message) => {
-      const hit = options.decode(message);
-      return hit ? { key: hit.key, payload: hit.positions } : null;
-    },
-    apply: (store, payload) => {
+    apply: (store: PositionStore | undefined, payload: PositionPayload) => {
       const data = store || createPositionStore();
       if (payload && typeof payload === 'object' && !Array.isArray(payload) && (payload as any).replace === true) {
         data.clear();
         data.apply(Array.isArray((payload as any).positions) ? (payload as any).positions : []);
         return { data, kind: 'positions' };
       }
-      data.apply(payload);
+      data.apply(payload as any);
       return { data, kind: 'positions' };
+    },
+  };
+  if (parser) {
+    const canFallback = typeof parser.snapshot === 'function' || !!(customFallback && customFallback.parse);
+    const fallback = canFallback
+      ? {
+          path: (params: unknown, context: { baseUrl: string }) =>
+            defaultPositionFallbackPath(customFallback?.path, params, context),
+          ...(customFallback?.parse ? { parse: customFallback.parse } : {}),
+          ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+        }
+      : undefined;
+    return attachTopicParser<unknown, PositionPayload, PositionStore>(
+      { ...base, ...(fallback ? { fallback } : {}) },
+      parser
+    );
+  }
+  const fallback: RealtimeTopicFallback<unknown> = {
+    path: (params, context) => defaultPositionFallbackPath(customFallback?.path, params, context),
+    parse: customFallback?.parse || defaultPositionFallbackParse,
+    ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+  };
+  return {
+    ...base,
+    decode: (message) => {
+      const hit = legacyDecode!(message);
+      if (!hit) return null;
+      const list = Array.isArray(hit) ? hit : [hit];
+      const out: RealtimeDecoded<any>[] = [];
+      for (const item of list) {
+        if (!item || item.key === undefined || item.key === null) continue;
+        out.push({ key: String(item.key), payload: item.positions });
+      }
+      if (!out.length) return null;
+      return out.length === 1 ? out[0] : out;
     },
     fallback,
   };

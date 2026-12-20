@@ -334,6 +334,60 @@ const hub = createRealtimeHub({
 （默认不限）就停掉该 key 等 WS 恢复；迟到的轮询响应会被丢弃（不会覆盖恢复后的新数据）；
 调用方主动 `hub.client.close()` 不触发降级（已激活的也会停），重试耗尽导致的 `closed` 仍走 API。
 
+### 解析层：自定义数据格式（WS 推送 + REST 轮询）
+
+不同行情源的字段名、嵌套结构、是否批量、REST 包装都不一样 —— 解析被抽象成**可组合的三层**，
+同一份字段映射同时服务 WS 帧与 REST 响应；内置 topic 工厂与自定义 topic 都能接：
+
+```ts
+import {
+  createRecordParser, parseNumber, parseTimestamp,
+  createCandleParser, createCandleTopic, createRealtimeHub,
+} from 'ice-trading-chart';
+
+// ① 声明式字段映射：任意来源对象/元组 → 规范对象（别名路径、转换、required / default）
+const parseBar = createRecordParser({
+  x: { from: 't', parse: (v) => String(parseTimestamp(v)), required: true },
+  at: { from: 't', parse: (v) => parseTimestamp(v), required: true },
+  o: { from: 'o', parse: parseNumber, required: true },
+  h: { from: ['h', 'high'], parse: parseNumber, required: true },
+  l: { from: 'l', parse: parseNumber, required: true },
+  c: { from: 'c', parse: parseNumber, required: true },
+  v: { from: 'v', parse: (v) => parseNumber(v) ?? 0 },
+});
+
+// ② 领域解析器：WS 帧 + REST 响应共用同一个 bar 映射
+const candles = createCandleParser({
+  match: (m) => m?.type === 'kline',
+  message: (m) => ({ key: `${m.symbol}:${m.interval}`, bar: m.bar, closed: m.closed === true }), // 也可数组：一帧多根
+  bar: parseBar,                             // 原始 K 线源 → CandleDatum（context.source 区分 ws / rest）
+  rows: (body) => body?.data?.list ?? null,  // REST → 原始 K 线源列表（自动复用同一个 bar）
+  refine: (bar) => (bar.c > 0 ? bar : null), // 两侧统一后处理：返回 null 丢弃该根
+});
+
+// ③ 挂到 topic：旧 decode / fallback.parse 被自动接管
+const topic = createCandleTopic({
+  subscribe: (p) => ({ op: 'sub', channel: `kline.${p.interval}`, symbol: p.symbol }),
+  parser: candles,
+  fallback: { path: '/api/klines' },  // REST 快照由 candles.snapshot（rows + bar）提供，不必再写 parse
+});
+```
+
+| 抽象 | 导出 | 说明 |
+|---|---|---|
+| 值工具 | `getPath` / `parseNumber` / `parseTimestamp` / `maybeJson` / `asArray` / `parseRows` | 嵌套路径（`'k.c'` / `'[0]'`）、严格数值、时间单位（ms/s/us/auto/ISO）、双重 JSON 字符串、批量映射 |
+| 字段映射 | `createRecordParser(schema, options?)` | `from` 路径/函数/备选数组、`parse` 转换、`required`/`default`、`transform` 丢弃、`onInvalid: 'skip'` + `onError`、`.many()` 批量；失败抛 `RealtimeParseError`（带 `field`/`index`） |
+| K 线解析器 | `createCandleParser({ match?, message, bar?, rows?, snapshot?, refine? })` | `message` 返回 `{ key, bar, closed? }`（或数组）；`bar` 是 WS/REST 共用字段映射；`snapshot` 直接给规范 K 线（优先于 `rows + bar`） |
+| 深度解析器 | `createDepthParser({ match?, message, snapshot?, level?, refine? })` | `message` 返回 `{ key, type?: 'snapshot'\|'diff', seq, prevSeq?, bids?, asks? }`；默认档位认 `[price,size]` 与 `{price,size}`，可用 `level` 换成 `createRecordParser`；`snapshot` 返回 `{ seq, bids?, asks? }` |
+| 仓位解析器 | `createPositionParser({ match?, message, snapshot?, item?, refine? })` | WS upsert / REST 全量替换（`{ positions, replace: true }`）共用 `item` 映射；默认校验 `symbol/side/size`（side 认 `long/short`、`buy/sell`、`1/-1`） |
+| 自定义 topic | `attachTopicParser(topic, parser)` | 把任意 `{ message, snapshot? }` 解析器挂到自定义 topic（`decode` + `fallback.parse`）；`message` 支持数组批量 |
+| 兼容旧写法 | `decode(message)` 仍可用，且现在也支持返回**数组**（一帧多条 / 多 key） | `fallback.parse(body, ctx)` 仍可覆盖 |
+
+解析失败（格式不匹配 / 必填缺失）会抛 `RealtimeParseError`，hub 交给 `onError` 并隔离该条：
+WS 推送里坏帧不影响同帧其它 topic；REST 轮询里解析失败计入失败退避。想「坏行静默跳过」用
+`createRecordParser(schema, { onInvalid: 'skip', onError })`，或让 `refine` / `transform` 返回 null。
+`parser.snapshot` 不存在且未给 `fallback.parse` 时，该 topic 不参与 REST 降级轮询。
+
 ## 公开 API
 
 | 导出 | 用途 |
@@ -373,7 +427,10 @@ const hub = createRealtimeHub({
 | `createRealtimeClient(options)` | 一条 WS 连接的生命周期：退避重连 + 抖动、心跳 + 静默看门狗、断线排队、`online` / `offline` 联动；传输可注入（`createSocket`） |
 | `createRealtimeHub(options)` | 多 topic 中枢：订阅记账（**重连自动重放**）、报文分流、**按帧合并**通知（`flush: 'frame'`）；`subscribe` / `unsubscribe` / `keyOf` / `data` / `keys` / `client` / `fallbackState()`。可选 `fallback` 配 REST 降级（`apiUrl` + `graceMs / intervalMs / maxIntervalMs / timeoutMs / headers / fetch / onState`） |
 | `resolveApiUrl(baseUrl, path)` | 拼 API 基地址与路径（自定义 topic 的 `fallback.path` 用；路径已是 http(s) 绝对 URL 时原样返回） |
-| `createCandleTopic` / `createDepthTopic` / `createPositionTopic` | 内置 topic 工厂：应用只给 `subscribe` / `decode`（+ 可选 `unsubscribe` / `limit` / `depth` / `fallback` 覆盖路径、解析与轮询间隔）。想接别的流就自己写一个 `{ name, keyOf, subscribe, decode, apply, fallback? }` |
+| `createCandleTopic` / `createDepthTopic` / `createPositionTopic` | 内置 topic 工厂：给 `subscribe` + 解析（**推荐** `parser: createXxxParser(...)`；兼容旧 `decode`，现在也支持数组）+ 可选 `unsubscribe` / `limit` / `depth` / `fallback`（`path`/`parse`/`intervalMs` 覆盖） |
+| `createCandleParser` / `createDepthParser` / `createPositionParser` | 领域解析器工厂：WS 帧 + REST 响应共用同一套字段映射（`bar`/`level`/`item`）与 `refine` 校验 |
+| `createRecordParser` / `parseRows` / `getPath` / `parseNumber` / `parseTimestamp` / `maybeJson` / `asArray` / `RealtimeParseError` | 解析基础件：声明式字段映射（别名路径、转换、required/default、批量、skip）+ 值工具 |
+| `attachTopicParser(topic, parser)` | 把任意 `{ message, snapshot? }` 解析器挂到自定义 topic |
 | `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |

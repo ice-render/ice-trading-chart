@@ -1238,6 +1238,57 @@ WS 断开后自动改走 API 轮询。**不配 `options.fallback` 时行为与�
   graceMs / 失败退避与 maxFailures / HTTP 错误与解析失败 / 仓位整体替换 / 自定义 topic 与 apiUrl 函数 /
   自定义 path 字符串补 query / 超时 / 主动 close / 默认全局 fetch / 退订与 dispose）。
 
+### 解析抽象层（`realtime/parse.ts` + `realtime/parsers.ts`，2026-12-20）
+
+**不同调用方的行情格式各不相同（字段名 / 嵌套 / 批量帧 / REST 包装）—— 解析必须可组合、可复用、可单测。**
+架构四层：值工具（`parse.ts`）→ `createRecordParser`（声明式字段映射）→ 领域解析器（`createCandleParser` /
+`createDepthParser` / `createPositionParser`，WS 与 REST 共用同一套字段映射）→ 挂到 topic（内置工厂 `parser` 选项
+或 `attachTopicParser(topic, parser)`）。旧 `decode(message)` / `fallback.parse(body, ctx)` 完全兼容。
+
+- **`TopicParser<TParams, TPayload>`**：`message(message)` → `{ key, payload } | 数组 | null`；
+  `snapshot(body, { params, key })` → 快照 payload（无则返回 null）。`message` **拿不到订阅参数**（hub 在解析报文前
+  还不知道 key/params，旧 `decode` 同样拿不到；要按参数过滤只能在报文自带 key 或上层自定义 topic）；
+  `snapshot` 拿得到 `params`/`key`。解析器是纯对象，可跨 topic / 单测复用。
+- **`decode` 返回数组**（`RealtimeDecodeResult`）：一帧多事件 / 多 key 批量帧。hub 按顺序逐条 `applyPayload`，
+  同 key 一帧内 pending 仍只保留最后一次通知。`CandleStream.apply` 顺序敏感（先旧后新），批量报文里的顺序要保证。
+- **`createRecordParser(schema, options?)`**：
+  - 字段缺省 `from` 取同名路径；`from` 可为路径（`'k.c'` / `'[1]'` / `"[0].x"`）、取值函数，或**备选数组**（按序取第一个非 null/undefined）；
+  - `null` / `undefined` 都算缺值：`default`（可函数）优先，给了 `default` 不报错（`default: null` 保留空值）；否则 `required` 抛
+    `RealtimeParseError`（带 `field`）；都没有则该字段输出为 undefined（不写 key）；
+  - `parse` 返回 null/undefined 同样按缺值处理（走 default / required / 省略）；
+  - `transform(record, source, ctx)` 拿到整条已解析记录，返回 null **显式丢弃**；`onInvalid: 'skip'` 让失败返回 null 并调 `onError`；
+  - `.many(list, ctx)` 批量（自动跳过 null）；`parseRows` 适合任意映射函数。
+  - 值工具口径：`parseNumber` 拒绝空串/布尔/null/NaN（数字字符串允许首尾空白）；`parseTimestamp` 数值按 unit
+    （`'ms'`/`'s'`/`'us'`/`'auto'`）换算，`auto` 按量级 ns ≥1e17 / µs ≥1e14 / ms ≥1e11 / 其它按秒（早于 1973 的毫秒必须显式 `'ms'`）；
+    ISO 字符串走 `Date.parse`；`maybeJson` 只对 `{`/`[`/`"` 开头的字符串尝试 JSON.parse，失败原样返回。
+- **领域解析器契约**：
+  - **K 线** `createCandleParser({ match?, message, bar?, rows?, snapshot?, refine? })`：`message` 返回
+    `{ key, bar, closed? }` 或数组（`bar` 为原始源或已规范 `CandleDatum`，取决于是否给了 `bar`）；`bar(raw, {source:'ws'|'rest', key, params?})`
+    同时用于 WS 与 REST；REST 用 `rows(body, ctx) → 原始源[]`（过 `bar`）或 `snapshot(body, ctx) → CandleDatum[]`（**优先于**
+    `rows+bar`，不再过 `bar`）；`refine` 两侧都跑、返回 null 丢弃；最终产物 `{ bar, closed? }` / `{ bars }`。`ensureCandleBar`
+    校验 x 存在、o/h/l/c 为数字，否则抛 `RealtimeParseError`；v 缺省 0。
+  - **深度** `createDepthParser({ match?, message, snapshot?, level?, refine? })`：`message` 返回
+    `{ key, type?: 'snapshot'|'diff'（默认 diff）, seq, prevSeq?, bids?, asks? }`（支持数组）；`snapshot(body, ctx) → { seq, bids?, asks? }`；
+    默认 `level` 认 `[price,size]` 与 `{price,size}`（非法档位跳过；自定义字段用 `createRecordParser` + `level` 包装）；`seq`/`prevSeq`
+    用 `parseNumber`，非法抛错；产物即 `DepthMessage`（diff 里 prevSeq 给了才带）。
+  - **仓位** `createPositionParser({ match?, message, snapshot?, item?, refine? })`：`message` 返回
+    `{ key, positions, replace? }`（`replace:true` 才清空重写；默认增量 upsert）；`snapshot(body, ctx) → 原始记录/数组/{positions}`
+    → `{ positions, replace: true }`（整体替换）；默认 `item` 校验 `{symbol, side, size}`（side 认 long/short、buy/sell、1/-1），
+    坏 item 返回 null 跳过；自定义字段用 `createRecordParser` 当 `item`。
+- **内置 topic 工厂的 `parser` + `fallback` 接线**：`createXxxTopic({ parser, fallback })` 与旧 `decode` 互斥（都没给直接抛错；
+  同时给时 `parser` 优先）。用 parser 时：`decode` 由 `parser.message` 生成（数组原样交 hub）；`fallback.parse` 优先用
+  `customFallback.parse`，否则用 `parser.snapshot`；两者都没有 → 该 topic **不挂 `fallback` 属性**（不参与 REST 轮询）。
+  `fallback.path` 默认路径/query 规则不变（path 字符串替换路径仍自动补 query；`apiUrl` 函数忽略 path）。旧 `decode` 路径也
+  支持数组返回（逐条映射为 payload）。
+- **错误隔离**：`decode`/`parser.message` 抛错（含 `RealtimeParseError`）→ `onError` 且跳过该 topic 这一帧；
+  fallback 的 `parse`（含 `parser.snapshot`）抛错 → 计一次失败并按 `intervalMs × 2^(n-1)` 退避；想忽略一次轮询请返回 null，
+  **不要靠抛错表达“无数据”**（会触发失败退避甚至 `maxFailures` 停轮询）。
+- **示例**：`examples/binance-futures.html` 已改用 `createCandleParser`（`parseWsBar` / `parseRestBar` 两个 `createRecordParser` 映射、
+  `bar` 按 `source` 分支、`rows` 复用 REST 元组）、`createDepthParser`（depth20 快照 + `snapshot` 映射、默认档位）、
+  `attachTopicParser`（自定义 mark 价格 topic，`parseWsMark` / `parseRestMark`）。
+- **门禁**：`tests/realtime-parsers.test.ts`（17 条：值工具 / 记录解析器口径 / 三个领域解析器 / `attachTopicParser` /
+  hub 端到端自定义协议 + REST 包装 + 旧 decode 数组）。
+
 ### 深度 topic：快照 + 增量 + 序列号
 
 盘口是**唯一错过一条就全盘错**的流，所以 `createDepthStore` 的契约必须守住三条：
@@ -1317,6 +1368,9 @@ WS 断开后自动改走 API 轮询。**不配 `options.fallback` 时行为与�
   premiumIndex；depth 用默认 parse + path `limit=20`）。「模拟断网」= `window.dispatchEvent(new Event('offline'))`
   （走 client 的 offline 分支 → 非主动 close，会触发 fallback；**不要**用 `client.close()` 演示降级，那是主动关闭、按契约不降级），
   「恢复网络」= dispatch `online` → client 立刻重连，hub 停轮询并回补。页面把 `fallbackState()` 显示在状态 chip。
+- **解析走统一抽象**（2026-12-20）：kline / depth 用 `createCandleParser` / `createDepthParser`（`parseWsBar` / `parseRestBar` 两个
+  `createRecordParser` 映射，REST 经 `rows + bar` 复用；depth20 快照 + REST `snapshot` 映射、默认 tuple 档位）；`mark` 自定义
+  topic 用 `attachTopicParser`（`parseWsMark` / `parseRestMark`）。详见「解析抽象层」一节。
 - **测试**：
   - `e2e/binance-example.spec.ts`（**门禁**，确定性）：`page.route` 拦 REST + `page.routeWebSocket` 拦两条 WS，
     喂真实报文形状，覆盖历史 → kline 原地更新 / 接新根 → markPrice → 盘口帧（同帧两条合并为一次通知，取最新 seq）→

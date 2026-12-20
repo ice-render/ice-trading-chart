@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.7] - 2026-12-20
+
+### 新增：实时解析抽象层（WS 推送 + REST 轮询共用，自定义格式可组合）
+
+- 新增 `src/realtime/parse.ts`：`getPath` / `asArray` / `parseNumber` / `parseTimestamp` / `maybeJson` / `parseRows` / `RealtimeParseError`；`createRecordParser(schema, options?)` 声明式字段映射（别名路径/函数/备选数组、`parse` 转换、`required`/`default`、`transform` 丢弃、`onInvalid:'skip'` + `onError`、`.many()` 批量）；`TopicParser` / `ParsedPayload` 通用解析器契约与 `attachTopicParser(topic, parser)`；
+- 新增 `src/realtime/parsers.ts`：`createCandleParser` / `createDepthParser` / `createPositionParser` 领域解析器工厂（`message` WS 帧 → 规范载荷，可一帧多条；`snapshot` REST 响应 → 快照载荷；WS 与 REST 共用字段映射 `bar` / `rows` / `level` / `item` 与 `refine` 校验）；`parseDepthLevel` / `parseDepthLevels`；
+- `RealtimeTopic.decode` 现在支持返回**数组**（一帧多事件 / 多 key 批量帧，hub 按序逐条 apply）；`createCandleTopic` / `createDepthTopic` / `createPositionTopic` 新增 `parser` 选项（与旧 `decode` 二选一，旧写法完全兼容且也支持数组返回；用 parser 时 `fallback.parse` 自动取 `parser.snapshot`，无 snapshot 则不参与 REST 降级轮询）；
+- `examples/binance-futures.html` 改用新解析抽象：`parseWsBar` / `parseRestBar` / `parseWsMark` / `parseRestMark` 用 `createRecordParser` 声明式映射，kline/depth 走 `createCandleParser` / `createDepthParser`，自定义 mark 价格 topic 走 `attachTopicParser`；
+- 文档：README 新增「解析层：自定义数据格式（WS 推送 + REST 轮询）」章节与导出表；AGENTS 记录解析层契约（字段缺失口径、参数可见性、错误隔离、批量顺序、fallback 接线）。
+- 测试：新增 `tests/realtime-parsers.test.ts`（17 条）；`verify` 41 套 **449 单测**通过；e2e 61 条通过（含 Binance 示例页 e2e）。
+
 ## [0.6.6] - 2026-12-20
 
 ### 新增：Binance 合约公共行情真实数据示例 + 确定性 e2e + 联网验证脚本
