@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### 回放条 UI 组件（第十一批）
+
+- 新增 `src/replayBar.ts`：`createReplayBar({ controller, container, speeds })` —— 播放/暂停、单步后退/前进、速度下拉、进度与状态，状态全部从 `ReplayController` 读并订阅自动刷新；新增 `tests/replay-bar.test.ts`（3 条）。
+
 ### 示例页画线面板接线（第十批）
 
 - `examples/terminal.html` 的「画线」面板新增「更多工具」分组：库侧 16 个工具全部可选（ray / extended / hline_ray / crossline / channel / fib / fib_ext / ellipse / arrow / text / measure / position）；左侧图标条保持原 4 个快捷入口不变。

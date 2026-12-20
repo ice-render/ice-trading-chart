@@ -339,6 +339,7 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createTradeTape({ container, maxRows, precision })` | 逐笔成交组件：`push / setData / clear / list / destroy`，按方向着色、超出上限裁最旧 |
 | `unrealizedPnl / positionMargin / positionRoe / liquidationPrice / estimatedMargin / snapToTick` | 仓位 / 保证金 / ROE / 强平（逐仓简化口径） / tick 吸附纯函数 |
 | `createAlertEngine({ maxConditions?, notifiers? })` | 预警引擎：`add / remove / enable / get / list / check(candles) / log / clearLog / onTrigger / clear / destroy`；条件类型 `price-cross / range / change-pct / indicator / custom`，AND/OR 组合上限 5 条，同一根 K 默认只触发一次；条件构造糖 `priceCross / rangeAlert / changePctAlert / indicatorAlert`；通知适配器 `createBrowserNotificationNotifier / createWebhookNotifier` |
+| `createReplayBar({ controller, container, speeds })` | 回放条 UI：播放/暂停、单步后退/前进、速度下拉、进度与状态（`▶/⏸ n/N · state`）；订阅 controller 自动刷新 |
 | `createReplayController({ source, startIndex, speed, stepMs, scheduler, onBar, onStateChange })` | 回放控制器：`play / pause / toggle / step(delta) / setSpeed(0.5~50) / seek(下标|类目 key|Date) / reset / slice / subscribe / destroy`；`slice()` 给出截断到光标的 `TradingSeriesOption` |
 | `captureChartState(chart, opts)` / `applyChartState(chart, state, opts?)` / `isChartState` / `cloneChartState` | 全状态快照（上游 `toJSON` + 交易层信封：symbol / interval / theme / language / drawings）；还原支持 `optionPatch` 补函数字段 |
 | `createLayoutStore(storage?, key?)` | 布局存储：`save / load / list / remove / clear`（localStorage 或注入 KeyValueStorage） |
