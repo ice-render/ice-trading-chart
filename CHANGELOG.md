@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### 外壳组件迁移：会话分隔线 / 窗口极值标记（终端示例页）
+
+- `src/shell/sessionLines.ts` 增 `className` 选项（旧外壳传 `session-layer` 复用原样式），分隔线改用 `border-left` 1px；覆盖层 `overflow: visible` 以贯穿整摞 pane；
+- `src/shell/extrema.ts` 增 `className` / `markerClass`（旧外壳传 `extreme` 生成 `.extreme.high/.low`）选项；
+- `examples/terminal.html`：删除自绘的 `syncSessionLines()` / `syncExtremes()` 与 chrome 里的 `.session-layer` / `.extreme` 节点，改由 `createSessionLines` / `createExtremaMarkers` 挂进 chrome 覆盖层；开关与视图切换调用组件的 `refresh()`；
+- 百分比 / 指数刻度密度：依赖内核 `ice-chart` **0.30.21**（`TransformScale.ticks` 改 1/2/2.5/5 细梯子，修复涨跌幅跨度窄时只剩两三个刻度导致 e2e 偶发失败）；本仓 57→59 e2e / 413 单测全绿；
+- 仍留在页面自绘的外壳：十字准星（与磁吸 / 收头 / 读数状态机深度耦合）、最新价线（与准星价签避让耦合）、叠加图例、标尺手势。
+
 ## [0.6.2] - 2026-12-20
 
 > 第 13~16 批 + 标尺拖拽偶发修复：阶梯线 / 基线图 / HLC 面积、Pivot Points、Volume Profile、终端交易层接线（BrokerAdapter + createTradeLayer）、标尺拖拽自动量程还原修复。

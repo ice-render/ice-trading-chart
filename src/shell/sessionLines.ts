@@ -18,6 +18,8 @@ export interface SessionLinesOptions {
   span?: () => { top: number; height: number } | null;
   /** 怎么判断「新的一天」，默认取 key 前 8 个字符。 */
   groupOf?: (key: string) => string;
+  /** 覆盖层 class（默认 `ice-shell-session-lines`；旧外壳可传 `session-layer` 复用原样式）。 */
+  className?: string;
 }
 
 export interface SessionLinesHandle {
@@ -27,7 +29,9 @@ export interface SessionLinesHandle {
 }
 
 export function createSessionLines(options: SessionLinesOptions): SessionLinesHandle {
-  const surface = createChartSurface(options.chart, { className: 'ice-shell-session-lines', parent: options.parent });
+  const surface = createChartSurface(options.chart, { className: options.className || 'ice-shell-session-lines', parent: options.parent });
+  // 分隔线要贯穿整摞 pane：覆盖层只量了主图画布高度，超出的线靠 overflow:visible 露出
+  surface.layer.style.overflow = 'visible';
   surface.layer.style.zIndex = '1';
   const color = options.color || `rgba(255,255,255,0.055)`;
   const groupOf = options.groupOf || ((key: string) => String(key).slice(0, 8));
@@ -73,7 +77,7 @@ export function createSessionLines(options: SessionLinesOptions): SessionLinesHa
       if (x === null || !isFinite(x)) continue;
       const snapped = Math.round(x * dpr) / dpr;
       parts.push(
-        `<i style="position:absolute;width:1px;left:${snapped}px;top:${span.top}px;height:${span.height}px;background:${color}"></i>`
+        `<i style="position:absolute;width:0;border-left:1px solid ${color};left:${snapped}px;top:${span.top}px;height:${span.height}px"></i>`
       );
     }
     surface.layer.innerHTML = parts.join('');

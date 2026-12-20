@@ -21,6 +21,10 @@ export interface ExtremaMarkersOptions {
   /** 自定义数字格式（默认 `formatPrice(value, precision)`）。 */
   label?: (value: number) => string;
   parent?: HTMLElement | null;
+  /** 覆盖层 class（默认 `ice-shell-extrema`）。 */
+  className?: string;
+  /** 标记的 class 前缀（默认 `ice-shell-extreme`；旧外壳可传 `extreme` 以复用 `.extreme.high/.low` 样式）。 */
+  markerClass?: string;
 }
 
 export interface ExtremaMarkers {
@@ -29,9 +33,9 @@ export interface ExtremaMarkers {
   destroy(): void;
 }
 
-function makeMarker(kind: 'high' | 'low'): { root: HTMLDivElement; value: HTMLElement; line: HTMLElement } {
+function makeMarker(kind: 'high' | 'low', prefix: string): { root: HTMLDivElement; value: HTMLElement; line: HTMLElement } {
   const root = document.createElement('div');
-  root.className = `ice-shell-extreme ice-shell-extreme-${kind}`;
+  root.className = prefix === 'ice-shell-extreme' ? `ice-shell-extreme ice-shell-extreme-${kind}` : `${prefix} ${kind}`;
   root.style.position = 'absolute';
   root.style.display = 'flex';
   root.style.alignItems = 'center';
@@ -56,9 +60,10 @@ function makeMarker(kind: 'high' | 'low'): { root: HTMLDivElement; value: HTMLEl
 }
 
 export function createExtremaMarkers(options: ExtremaMarkersOptions): ExtremaMarkers {
-  const surface = createChartSurface(options.chart, { className: 'ice-shell-extrema', parent: options.parent });
-  const high = makeMarker('high');
-  const low = makeMarker('low');
+  const surface = createChartSurface(options.chart, { className: options.className || 'ice-shell-extrema', parent: options.parent });
+  const prefix = options.markerClass || 'ice-shell-extreme';
+  const high = makeMarker('high', prefix);
+  const low = makeMarker('low', prefix);
   surface.layer.appendChild(high.root);
   surface.layer.appendChild(low.root);
   let signature = '';
