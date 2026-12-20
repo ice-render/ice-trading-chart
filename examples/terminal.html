@@ -1280,6 +1280,9 @@
         position = null;
         orders = [];
         orderSeq = 0;
+        /** Broker 适配器与图表交易层：下单 / 改单 / 撤单 / 持仓线统一走库侧交易层（模拟撮合仍在本页）。 */
+        brokerAdapter = null;
+        tradeLayer = null;
         book = null;
         /** 盘口的聚合精度（0 = 原始档位）；面板头的下拉改它，转手给 `book.setPriceStep`。 */
         bookStep = 0;
@@ -2267,6 +2270,16 @@
           this.renderTickerStrip();
           this.drawing = ICETradingChart.createDrawingLayer(priceChart, {
             onChange: () => this.renderDrawings(),
+          });
+          // 交易层：订单 / 持仓线（可拖改价）叠在画布上，改单回调到本页的 Broker 适配器
+          this.brokerAdapter = this.createBrokerAdapter();
+          this.tradeLayer = ICETradingChart.createTradeLayer({
+            chart: () => (this.stack ? this.stack.chartOf('price') : null),
+            adapter: this.brokerAdapter,
+            tickSize: 0.5,
+            upColor: () => this.upColor,
+            downColor: () => this.downColor,
+            precision: TerminalPage.PRICE_PRECISION,
           });
           this.mountChrome();
           this.book = ICETradingChart.createOrderBook(document.getElementById('order-book'), {
@@ -5346,6 +5359,7 @@
           this.renderPosition();
           this.renderOrders();
           this.renderReadout();
+          this.syncTradeLayer();
         }
 
         /**
@@ -5500,6 +5514,7 @@
             else pending.push(order);
           }
           this.orders = pending;
+          this.syncTradeLayer();
         }
 
         applyFill(side, price, size, leverage) {
@@ -5525,24 +5540,31 @@
           this.publishPositions();
         }
 
-        placeOrder(side) {
-          const size = Number(document.getElementById('o-size').value);
-          const leverage = Number(document.getElementById('o-lev').value) || 1;
-          const reduceOnly = document.getElementById('o-ro').checked;
+        /** Broker 适配器：把交易层的 intent 落到本页的模拟撮合 / 委托表。 */
+        createBrokerAdapter() {
+          return {
+            placeOrder: (order) => this.executeBrokerOrder(order),
+            modifyOrder: (id, patch) => this.modifyBrokerOrder(id, patch),
+            cancelOrder: (id) => this.cancelBrokerOrder(id),
+            modifyPosition: (id) => this.setHint(`持仓 ${id}：演示页不接止盈止损改单`),
+          };
+        }
+
+        executeBrokerOrder(order) {
+          const side = order.side === 'buy' ? 'long' : 'short';
+          const size = Number(order.size);
+          const leverage = Number(order.leverage || 1) || 1;
           if (!isFinite(size) || size <= 0) return this.setHint('数量不合法');
-          if (reduceOnly && (!this.position || this.position.side === side)) {
-            return this.setHint('只减仓：当前没有可减的对手方向持仓');
-          }
-          if (this.orderType === 'market') {
+          if (order.type === 'market') {
             this.applyFill(side, TerminalPage.round2(this.price), size, leverage);
             this.setHint(`市价成交 ${size.toFixed(3)} @ ${TerminalPage.price(this.price)}`);
           } else {
-            const price = Number(document.getElementById('o-price').value) || TerminalPage.round2(this.price);
+            const price = Number(order.price) || TerminalPage.round2(this.price);
             this.orderSeq += 1;
             const now = new Date();
             this.orders = this.orders.concat([
               {
-                id: `o${this.orderSeq}`,
+                id: order.id || `o${this.orderSeq}`,
                 side,
                 type: 'limit',
                 price: Number(price),
@@ -5557,10 +5579,80 @@
           this.paintAll();
         }
 
-        cancelOrder(id) {
+        modifyBrokerOrder(id, patch) {
+          const order = this.orders.find((item) => item.id === id);
+          if (!order) return false;
+          if (patch && patch.price !== undefined && isFinite(Number(patch.price))) order.price = Number(patch.price);
+          if (patch && patch.size !== undefined && isFinite(Number(patch.size))) order.size = Number(patch.size);
+          this.setHint(`改单 ${id} → ${TerminalPage.price(order.price)}`);
+          this.paintAll();
+          return true;
+        }
+
+        cancelBrokerOrder(id) {
+          const before = this.orders.length;
           this.orders = this.orders.filter((order) => order.id !== id);
+          if (this.orders.length === before) return false;
           this.setHint(`已撤单 ${id}`);
           this.paintAll();
+          return true;
+        }
+
+        /** 把当前委托 / 持仓灌进交易层（覆盖层刷新）。 */
+        syncTradeLayer() {
+          if (!this.tradeLayer) return;
+          const orders = this.orders.map((order) => ({
+            id: order.id,
+            side: order.side === 'long' ? 'buy' : 'sell',
+            type: 'limit',
+            price: order.price,
+            size: order.size,
+            status: 'open',
+          }));
+          const positions = this.position
+            ? [
+                {
+                  id: 'pos-1',
+                  side: this.position.side === 'long' ? 'long' : 'short',
+                  entryPrice: this.position.entry,
+                  size: this.position.size,
+                  leverage: this.position.leverage,
+                },
+              ]
+            : [];
+          this.tradeLayer.setData({ orders, positions });
+        }
+
+        placeOrder(side) {
+          const size = Number(document.getElementById('o-size').value);
+          const leverage = Number(document.getElementById('o-lev').value) || 1;
+          const reduceOnly = document.getElementById('o-ro').checked;
+          if (!isFinite(size) || size <= 0) return this.setHint('数量不合法');
+          if (reduceOnly && (!this.position || this.position.side === side)) {
+            return this.setHint('只减仓：当前没有可减的对手方向持仓');
+          }
+          const market = this.orderType === 'market';
+          const price = market
+            ? TerminalPage.round2(this.price)
+            : Number(document.getElementById('o-price').value) || TerminalPage.round2(this.price);
+          // 下单统一走 Broker 适配器（与拖线改单 / 撤单同一条链路）
+          if (this.brokerAdapter) {
+            this.brokerAdapter.placeOrder({
+              side: side === 'long' ? 'buy' : 'sell',
+              type: market ? 'market' : 'limit',
+              price,
+              size,
+              leverage,
+            });
+          }
+        }
+
+        cancelOrder(id) {
+          if (this.brokerAdapter) this.brokerAdapter.cancelOrder(id);
+          else {
+            this.orders = this.orders.filter((order) => order.id !== id);
+            this.paintAll();
+          }
         }
 
         onFrame(now) {
@@ -5578,6 +5670,7 @@
           }
           this.renderReadout();
           this.syncChrome();
+          if (this.tradeLayer) this.tradeLayer.refresh();
         }
       }
 

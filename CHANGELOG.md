@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### 终端示例页交易层接线（第十六批）
+
+- `examples/terminal.html` 新增 `createBrokerAdapter()` / `executeBrokerOrder` / `modifyBrokerOrder` / `cancelBrokerOrder` / `syncTradeLayer`：
+  下单（市价 / 限价）、撤单、拖线改单统一走库侧 `BrokerAdapter` 契约；`createTradeLayer` 挂到主图，订单线 / 持仓线实时反映 `this.orders` 与 `this.position`（`paintAll` 与 `matchOrders` 后同步，每帧 `refresh` 跟随价格轴变化）；页面仍自带模拟撮合。
+- 新增 `e2e/trade-layer.spec.ts`（2 条）：限价下单 → 订单线出现 → 适配器改单 → 委托表撤单移除；市价下单 → 持仓线 → 反向平仓后消失。
+- e2e 57 → **59** 条；单测 413 不变。
+
 ### Pivot Points 与 Volume Profile（第十五批）
 
 - **Pivot Points**（`src/indicators/pivot.ts`）：`pivotLevels(H, L, C, method)` / `pivotPoints(input, { method, days })`（按类目 key 的日历日分组，用前一周期的 HLC 算 P / R1-3 / S1-3；标准与斐波那契两套算法）；注册指标 `pivot`（overlay，7 条水平线，`method` 可选 standard/fib）；内置指标 23 → **24**。
