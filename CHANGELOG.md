@@ -24,7 +24,16 @@
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **341**（29 套）；e2e 44 → **47** 条全绿。
+- 单测 287 → **350**（30 套）；e2e 44 → **47** 条全绿。
+
+### 画线 N 点框架（第三批）
+
+- `src/drawing.ts` 拆为 `src/drawing/{types,tools,layer,index}.ts`（出口 `src/drawing` 不变，旧导入路径继续可用）：
+  - **工具注册表**：`registerDrawingTool / getDrawingTool / listDrawingTools / requiredPoints`；每个工具声明锚点数 + `geometry`（像素坐标 → 图元）；
+  - **16 个内置工具**：原有 `hline / vline / trend / rect` + `ray / extended / hline_ray / crossline / channel（平行通道）/ fib（回撤）/ fib_ext（扩展，3 点）/ ellipse / arrow / text / measure（涨跌幅 + 根数）/ position（多空仓位，3 点）`；
+  - **图层能力**：`undo / redo / canUndo / canRedo`（快照栈，默认上限 100；拖拽结束才入历史）、`update(id, patch)`（颜色 / 样式 / 文本 / 锁定 / 隐藏 / 锚点；锁定后锚点不可改）、`serialize()` v2（`{ version: 2, items }`）、`load()` 同时接受 v2 与 v1 数组并丢弃非法项；
+  - 原有 4 个工具与旧 API / 旧测试行为保持不变；新增 `tests/drawing-tools.test.ts`（9 条）。
+- 本批未完成：画线对象列表 / 样式面板 / 左侧工具条组件（库组件层）与画线随 PNG 合成导出（放 E 阶段导出一起做）；示例页左侧图标条仍是旧的 4 个工具。
 
 ### 本批未完成（下一批）
 

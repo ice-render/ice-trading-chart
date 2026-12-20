@@ -1281,3 +1281,14 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - 参数输入 `onPanelInput` 批量写控制器时用 `indicatorSyncing = true` 静默，最后 `onIndicatorChange()` 统一刷新一次；
   MACD 慢线 ≤ 快线时补成 `fast + 1`。
 - 副图图例 `renderPaneTitles`：MACD / RSI 单指标保持旧文案格式（e2e 依赖 `MACD6 26 9`）；其它走通用「名称 参数 各序列值」。
+
+## 画线工具（2026-12-20 第三批起）
+
+- 目录 `src/drawing/{types,tools,layer,index}.ts`；`src/drawing.ts` 已删除（`./drawing` 解析到目录 index）。
+- **加工具 = `registerDrawingTool({ kind, title, points, geometry })`**；`geometry` 收到的是**像素坐标**的锚点 + `ctx.plot`，
+  返回 `DrawingPrimitive[]`（line/rect/ellipse/path/text）；射线/直线用 `clipLine(p0, p1, plot, 'ray'|'extended')` 裁到绘图区。
+- 内置 16 个工具；`requiredPoints(kind)` 从注册表读。三点工具（channel / fib_ext / position）的交互模式会等第三次点击才成形。
+- 图层：撤销/重做是整份快照栈（拖拽**结束**才 push 一次）；`update()` 锁定时拒绝改锚点；`serialize()` 出 v2，
+  `dump()` 仍返回数组（旧契约）；`load()` 兼容数组 / v2。
+- 现有 `tests/drawing.test.ts`（旧 4 工具 14 条）必须保持全绿；新能力在 `tests/drawing-tools.test.ts`（9 条）。
+- 画线仍在 **SVG 覆盖层**：不随 canvas `toDataURL` 导出（PNG 合成留给 E 阶段）。

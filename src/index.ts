@@ -157,7 +157,16 @@ export {
 } from './panes';
 export type { PaneSpec, PaneStack, PaneStackOptions } from './panes';
 export type { PaneToolbarSlot } from './panes';
-export { createDrawingLayer, DRAWING_KINDS } from './drawing';
+export {
+  createDrawingLayer,
+  clipLine,
+  clipSegmentToBox,
+  DRAWING_KINDS,
+  getDrawingTool,
+  listDrawingTools,
+  registerDrawingTool,
+  requiredPoints,
+} from './drawing';
 export { createOrderBook } from './orderBook';
 export type { OrderBook, OrderBookData, OrderBookLevel, OrderBookOptions } from './orderBook';
 export { createChartToolbar, TOOLBAR_ICONS } from './toolbar';
@@ -173,10 +182,17 @@ export type {
 } from './toolbar';
 export type {
   Drawing,
+  DrawingDefinition,
+  DrawingDocument,
+  DrawingGeometryBuilder,
+  DrawingGeometryContext,
   DrawingKind,
   DrawingLayer,
   DrawingLayerOptions,
   DrawingPoint,
+  DrawingPrimitive,
+  DrawingPrimitiveBase,
+  DrawingStyle,
 } from './drawing';
 export { DEFAULT_PRICE_PRECISION, formatPct, formatPctFixed, formatPrice, formatSigned, formatVolume } from './format';
 export { amplitudePct } from './metrics';

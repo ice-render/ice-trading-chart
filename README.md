@@ -321,7 +321,9 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createChartKeyboard` / `createAxisGestures` / `createPriceLine` / `createCrosshair` / `createExtremaMarkers` / `createSessionLines` / `createSeriesLegend` / `createCountdown` | 图表外壳组件（DOM 覆盖层） |
 | `sma / ema / stdev / bollinger / macd / rsi / wma / vwma / smma / atr / psar / superTrend / keltner / donchian / ichimoku / kdj / stochRsi / cci / adx / williamsR / roc / obv / mfi / vwap` | 指标纯函数（与指标帧对齐，预热期 `null`） |
 | `sma` / `ema` / `stdev` / `bollinger` / `macd` / `rsi` / `macdRange` | 指标纯函数 |
-| `createDrawingLayer(chart, options)` | 画线图层（SVG 覆盖层，数据坐标持久化） |
+| `createDrawingLayer(chart, options)` | 画线图层（SVG 覆盖层，数据坐标持久化）：16 个内置工具、撤销/重做（`undo/redo/canUndo/canRedo`）、`update(id, patch)`（样式/文本/锁定/隐藏）、`serialize()` v2 + `load()` 兼容 v1 数组；旧 4 工具行为与 API 不变 |
+| `registerDrawingTool` / `getDrawingTool` / `listDrawingTools` / `requiredPoints` | 画线工具注册表：工具 = 锚点数 + `geometry(points, ctx, drawing)`；`clipLine` 做射线/直线到绘图区的裁切 |
+| `DRAWING_KINDS` | 全部内置工具：hline / vline / trend / ray / extended / hline_ray / crossline / channel / fib / fib_ext / rect / ellipse / arrow / text / measure / position |
 | `createOrderBook(container, options)` | 盘口组件（买卖十档，自带样式与深度条）；`theme` / `setTheme()` 吃终端主题 |
 | `createRealtimeClient(options)` | 一条 WS 连接的生命周期：退避重连 + 抖动、心跳 + 静默看门狗、断线排队、`online` / `offline` 联动；传输可注入（`createSocket`） |
 | `createRealtimeHub(options)` | 多 topic 中枢：订阅记账（**重连自动重放**）、报文分流、**按帧合并**通知（`flush: 'frame'`）；`subscribe` / `unsubscribe` / `keyOf` / `data` / `keys` / `client` |
