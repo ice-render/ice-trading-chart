@@ -21,6 +21,11 @@ export interface SeriesLegendOptions {
   skip?: number;
   /** 点击某一项；默认走 `chart.toggleSeries(id)`。 */
   onClick?: (seriesId: string, chart: ICEChart) => void;
+  /** 元素 class 覆盖（旧外壳传 `item` / `swatch` / `name` / `val` 复用原样式）。 */
+  itemClassName?: string;
+  swatchClassName?: string;
+  nameClassName?: string;
+  valueClassName?: string;
 }
 
 export interface SeriesLegendHandle {
@@ -41,6 +46,7 @@ export function createSeriesLegend(options: SeriesLegendOptions): SeriesLegendHa
     if (!id || !chart) return;
     if (options.onClick) options.onClick(id, chart);
     else chart.toggleSeries(id);
+    refresh();
   };
   container.addEventListener('click', onClick);
 
@@ -72,7 +78,8 @@ export function createSeriesLegend(options: SeriesLegendOptions): SeriesLegendHa
       const hidden = norm.some((item: any) => item.id === series.id && item.hidden);
       const value = valueAt(series);
       const item = document.createElement('span');
-      item.className = `ice-shell-legend-item${hidden ? ' off' : ''}`;
+      const itemBase = options.itemClassName && options.itemClassName !== 'ice-shell-legend-item' ? `ice-shell-legend-item ${options.itemClassName}` : 'ice-shell-legend-item';
+      item.className = `${itemBase}${hidden ? ' off' : ''}`;
       item.setAttribute('data-series', String(series.id));
       item.style.display = 'inline-flex';
       item.style.alignItems = 'center';
@@ -80,17 +87,17 @@ export function createSeriesLegend(options: SeriesLegendOptions): SeriesLegendHa
       item.style.cursor = 'pointer';
       if (hidden) item.style.opacity = '0.35';
       const swatch = document.createElement('i');
-      swatch.className = 'ice-shell-legend-swatch';
+      swatch.className = options.swatchClassName ? `ice-shell-legend-swatch ${options.swatchClassName}` : 'ice-shell-legend-swatch';
       swatch.style.width = '8px';
       swatch.style.height = '2px';
       swatch.style.borderRadius = '1px';
       swatch.style.display = 'inline-block';
       swatch.style.background = String(series.color || '#94a3b8');
       const name = document.createElement('span');
-      name.className = 'ice-shell-legend-name';
+      name.className = options.nameClassName ? `ice-shell-legend-name ${options.nameClassName}` : 'ice-shell-legend-name';
       name.textContent = String(series.name || series.id || '');
       const val = document.createElement('span');
-      val.className = 'ice-shell-legend-value';
+      val.className = options.valueClassName ? `ice-shell-legend-value ${options.valueClassName}` : 'ice-shell-legend-value';
       val.textContent =
         value === null
           ? '-'

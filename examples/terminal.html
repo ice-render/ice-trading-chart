@@ -1295,6 +1295,8 @@
         extremaView = null;
         /** 最新价线 + 右轴价签（库侧 createPriceLine；准星价签避让仍由页面处理）。 */
         priceLineView = null;
+        /** 主图叠加图例（库侧 createSeriesLegend；点一项切换显隐）。 */
+        priceLegendView = null;
         /**
          * 自定义面板的内容（名字 → 面板元素）。
          *
@@ -2407,6 +2409,27 @@
           });
           // 准星价签避让代码（paintPointer）直接操作这个价签节点
           this.chrome.ltag = this.priceLineView.tagElement;
+          if (this.chrome.priceLegend) {
+            this.priceLegendView = ICETradingChart.createSeriesLegend({
+              chart: mainChart,
+              container: this.chrome.priceLegend,
+              precision: TerminalPage.PRICE_PRECISION,
+              skip: 1,
+              itemClassName: 'item',
+              swatchClassName: 'swatch',
+              nameClassName: 'name',
+              valueClassName: 'val',
+              format: (value) => TerminalPage.price(value),
+              index: () => {
+                const reading = this.readout ? this.readout.read() : null;
+                return reading ? reading.index : null;
+              },
+              xValue: () => {
+                const reading = this.readout ? this.readout.read() : null;
+                return reading ? reading.xValue : undefined;
+              },
+            });
+          }
           this.sessionLinesView = ICETradingChart.createSessionLines({
             chart: mainChart,
             parent: layer,
@@ -2432,14 +2455,6 @@
           });
           this.syncChromeBox();
           this.syncDrawBar();
-          if (this.chrome.priceLegend) {
-            this.chrome.priceLegend.addEventListener('click', (evt) => {
-              const item = evt.target && evt.target.closest ? evt.target.closest('[data-series]') : null;
-              if (!item) return;
-              const chart = this.stack ? this.stack.chartOf('price') : null;
-              if (chart) chart.toggleSeries(item.getAttribute('data-series'));
-            });
-          }
         }
 
         /**
@@ -4940,59 +4955,11 @@
         }
 
         /**
-         * **主图叠加的图例行**（币安那张图上是 `MA(7) 731.98  MA(25) 718.99 …` 的样式）：
-         * 名称 + 当前值 + 色块；点一下切换该条线的显隐（走 `chart.toggleSeries`）。
-         *
-         * 两个要点：
-         * ① 值**不重算**——直接读图表 option 里那几条线（与画出来的是同一份 `data`），
-         *    取 `reading.index` 那一项；下标对不上（x 不相等）时退到最后一个有效值，
-         *    这样光标停在哪根就报哪根的值，和币安的手感一致；
-         * ② 显隐状态读 `chart.norm.series[].hidden`（归一化后的真相），不自己另存一份。
-         */
-        renderPriceLegend(reading) {
-          const node = this.chrome.priceLegend;
-          if (!node) return;
-          const chart = this.stack ? this.stack.chartOf('price') : null;
-          const all = (chart && chart.option && chart.option.series) || [];
-          const lines = all.slice(1); // 第一条是 K 线本身，其余才是叠加线
-          if (!lines.length) {
-            if (node.innerHTML) node.innerHTML = '';
-            return;
-          }
-          const valueAt = (series) => {
-            const rows = series.data || [];
-            const hit = rows[reading.index];
-            if (hit && hit.x === reading.xValue && typeof hit.y === 'number' && isFinite(hit.y)) return hit.y;
-            for (let i = rows.length - 1; i >= 0; i--) {
-              const y = rows[i] && rows[i].y;
-              if (typeof y === 'number' && isFinite(y)) return y;
-            }
-            return null;
-          };
-          const norm = chart && chart.norm ? chart.norm.series : [];
-          node.innerHTML = lines
-            .map((series) => {
-              const hidden = norm.some((item) => item.id === series.id && item.hidden);
-              const value = valueAt(series);
-              return (
-                `<span class="item${hidden ? ' off' : ''}" data-series="${series.id}">` +
-                `<i class="swatch" style="background:${series.color || '#94a3b8'}"></i>` +
-                `<span class="name">${series.name || series.id}</span>` +
-                // 均线值走**报价口径**（千分位 + 固定两位小数）：`round2` 会写成 42201.5 这种，
-                // 既没有千分位、宽度也随数值跳 —— 盘面上一律是 `42,245.16`
-                `<span class="val">${value === null ? '-' : TerminalPage.price(value)}</span>` +
-                '</span>'
-              );
-            })
-            .join('');
-        }
-
-        /**
          * 两块副图左上角的图例行（主流看盘软件每块 pane 都有一行）：
          * 成交量写当前量、副图写指标名 + 参数 + 当前值，值随涨跌上色。
          */
         renderPaneTitles(reading, tone) {
-          this.renderPriceLegend(reading);
+          if (this.priceLegendView) this.priceLegendView.refresh();
           const volume = this.chrome.volumeTitle;
           if (volume) {
             const text = reading.volume === null ? '-' : ICETradingChart.formatVolume(reading.volume);
