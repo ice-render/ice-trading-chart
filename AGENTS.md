@@ -1284,6 +1284,48 @@ WS 断开后自动改走 API 轮询。**不配 `options.fallback` 时行为与�
 **查询参数**：`?toolbar=simple|custom|replace|none` 切换工具条的三层定制（默认 = 页面
 自己的完整定制）。三种定制因此不必各开一个示例页 —— 那会破「一页 = 一个综合示例」这条。
 
+### Binance 合约真实行情示例（`examples/binance-futures.html`，2026-12-20）
+
+**真实公共行情烟雾页**（BTCUSDT 永续 · 1m，不配 API Key、只读行情）。用它验证「真实报文 → 我们的 realtime 层 → 图表 / 盘口」整条链路。
+
+- **USDⓈ-M 合约 WS 按前缀拆分**（2026-12 文档口径，实测有效）：行情流（kline / markPrice / aggTrade）在
+  `wss://fstream.binance.com/market/stream`；盘口（depth / bookTicker）与 `!bookTicker` 在
+  `wss://fstream.binance.com/public/stream`；账户在 private。**一条连接不能跨前缀** → 示例用两个
+  `createRealtimeHub`（marketHub / publicHub），分别配 `createRealtimeClient` 的 url；不走 `/ws/...` 旧路径
+  （实测 `/public/ws/btcusdt@kline_1m`、`/ws/...` 在 2026-12 已不推 kline；`market/ws/...` 才对）。
+  走 combined 入口（`/market/stream`、`/public/stream`）时消息是 `{ stream, data }` 包装帧，订阅回执
+  `{ result: null, id }` 不是数据 —— 两个 topic 的 `decode` 都要先 `unwrap`（wrapper 解包 + 回执丢 null）。
+- **流名与报文**：`btcusdt@kline_1m`（`k={ t,T,o,c,h,l,v,x,i }`）；`btcusdt@markPrice@1s`
+  （`{ e:'markPriceUpdate', p, i, r, T }`）；`btcusdt@depth20@100ms`。⚠️ `depth20@100ms` 每条
+  `depthUpdate` 都带**完整前 20 档**（`b`/`a` 是 `[price,qty]` 二元组；`U/u/pu` 只是编号）→ 直接当
+  **snapshot 消息**喂 `DepthStore`（`seq = Number(u)`），不需要做「快照 + 增量 + 序列号」的 diff 对账。
+- **REST（`https://fapi.binance.com`，公共）**：历史 K 线 `GET /fapi/v1/klines?symbol=&interval=&limit=`
+  返回 **12 元组数组**（`[openTime, open, high, low, close, volume, closeTime, ...]`，数值是字符串）；
+  盘口 `GET /fapi/v1/depth?symbol=&limit=20` 返回 `{ lastUpdateId, bids, asks }`（`bids/asks` 二元组）——
+  **内置 depth topic 的默认 fallback parse 正好吃这个形状**；标记价 `GET /fapi/v1/premiumIndex?symbol=`
+  返回 `{ markPrice, indexPrice, lastFundingRate, nextFundingTime, time }`。
+- **x 用开盘时间毫秒串**：`CandleStream` 与类目轴按字符串字典序比新旧，所以 `x = String(k.t)`
+  （同长度毫秒串字典序 = 时间序），`at = k.t`；`xAxis.formatter` 调 `timeLabel(Number(value))` 显示
+  `MM-DD HH:mm`。价格精度用 `pricePrecision: 2`。
+- **实时渲染方式**：页面维护 300 根 `bars`（REST 历史 → WS 逐根 merge：同 x 就地改、x 更新则接新根、
+  超 300 裁旧）；每次合并后 `chart.batch(() => { setData('k', snapshot); setData('k__volume', volumes) })`
+  + `setDomain('x', 最近 120 根)` + `setDomain('y', 可见影线极值 + 6% padding)`（`viewKey` 去重，避免每帧重复
+  setDomain）。首屏先画 150 根种子 K 线（`seedBars()`，时间对齐到当前分钟整点），REST 历史到了再整体替换 ——
+  smoke 测试 1.2s 内必有墨迹、网络挂掉也能看。
+- **降级演示**：两个 hub 都配 `fallback: { apiUrl: 'https://fapi.binance.com', graceMs: 1500, intervalMs: 3000 }` +
+  各自 topic 的 `fallback.path/parse`（kline 用 `resolveApiUrl` 拼 `limit=300` + 12 元组 → `{ bars }`；mark 用
+  premiumIndex；depth 用默认 parse + path `limit=20`）。「模拟断网」= `window.dispatchEvent(new Event('offline'))`
+  （走 client 的 offline 分支 → 非主动 close，会触发 fallback；**不要**用 `client.close()` 演示降级，那是主动关闭、按契约不降级），
+  「恢复网络」= dispatch `online` → client 立刻重连，hub 停轮询并回补。页面把 `fallbackState()` 显示在状态 chip。
+- **测试**：
+  - `e2e/binance-example.spec.ts`（**门禁**，确定性）：`page.route` 拦 REST + `page.routeWebSocket` 拦两条 WS，
+    喂真实报文形状，覆盖历史 → kline 原地更新 / 接新根 → markPrice → 盘口帧（同帧两条合并为一次通知，取最新 seq）→
+    断网 REST 降级回写（REST 历史对齐到已追加的那一分钟）→ 恢复重连。
+  - `scripts/verify-binance-live.mjs`（**非门禁**，需真实网络）：Playwright 打开示例页真连 Binance，断言
+    REST 历史 300 根、K 线/标记价/盘口都到位、图表点数与页面模型一致、盘口 DOM 20 行，再走一遍断网降级 / 恢复重连并截图。
+  - `e2e/examples-smoke.spec.ts` 目录驱动，会自动带上这个页面（页面自身不 `console.error`、坏响应只在真离线时出现；
+    种子数据保证 1.2s 内画布有墨）。
+
 ## 端口
 
 e2e 用 **8102**（家族端口表在 `ice-render/AGENTS.md`，新增仓先登记再写配置）。

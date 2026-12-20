@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>ice-trading-chart · Binance 合约公共行情（BTCUSDT · 真实数据）</title>
+    <style>
+      :root {
+        --bg: #0b0e11;
+        --panel: #12161c;
+        --panel-2: #171c24;
+        --line: #1f2733;
+        --text: #e2e8f0;
+        --dim: #8b98a9;
+        --accent: #0d6efd;
+        --up: #ef4444;
+        --down: #10b981;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 16px 20px 28px;
+        background: var(--bg); color: var(--text);
+        font: 13px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      h1 { font-size: 19px; margin: 0 0 6px; font-weight: 650; }
+      .lead { color: var(--dim); margin: 0 0 10px; max-width: 1120px; }
+      .lead code { color: #9ecbff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+      .bar {
+        display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+        background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+        padding: 8px 10px; margin-bottom: 10px;
+      }
+      .btn {
+        font: inherit; padding: 5px 11px; border-radius: 8px; cursor: pointer;
+        border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+      }
+      .btn:hover { border-color: var(--accent); color: #9ecbff; }
+      .chip {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 2px 8px; border-radius: 999px;
+        border: 1px solid var(--line); background: var(--panel-2);
+        color: var(--dim); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      .chip b { color: var(--text); font-weight: 600; }
+      .chip::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+      .chip[data-state='open']::before { background: var(--down); }
+      .chip[data-state='reconnecting']::before, .chip[data-state='connecting']::before { background: #f59e0b; }
+      .chip[data-state='fallback'] { border-color: #f59e0b; color: #fbbf24; }
+      .chip[data-state='fallback']::before { background: #f59e0b; }
+      .chip[data-state='closed']::before { background: var(--up); }
+      .layout { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; }
+      .chart-card {
+        flex: 1 1 900px; min-width: 320px; background: var(--panel);
+        border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+      }
+      .book-card {
+        flex: 0 0 280px; width: 280px; background: var(--panel);
+        border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+      }
+      .book-title { display: flex; justify-content: space-between; color: var(--dim); font-size: 12px; margin: 0 0 6px; }
+      .book-title b { color: var(--text); }
+      #order-book { min-height: 380px; }
+      .prices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+      .kv { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+      .kv span { display: block; color: var(--dim); font-size: 11px; }
+      .kv b { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 600; }
+      .kv b.up { color: var(--up); }
+      .kv b.down { color: var(--down); }
+      .foot { color: var(--dim); font-size: 12px; margin-top: 10px; line-height: 1.7; }
+      .foot code { color: #9ecbff; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      #s-error { color: #f59e0b; }
+      canvas#chart { display: block; width: 100%; max-width: 100%; }
+    </style>
+  </head>
+  <body>
+    <h1>Binance USDⓈ-M 合约 · BTCUSDT 永续 · 1m（真实公共行情）</h1>
+    <p class="lead">
+      直接接 Binance 合约<b>公共</b>行情通道（不需要 API Key）驱动本库：历史 K 线走 REST，实时 K 线 / 标记价格走
+      <code>wss://fstream.binance.com/market/stream</code>，盘口走 <code>wss://fstream.binance.com/public/stream</code>
+      （合约 WS 按 <code>market</code> / <code>public</code> / <code>private</code> 分前缀，要两条连接）。
+      两个中枢都配了 <code>fallback.apiUrl = https://fapi.binance.com</code>：点「模拟断网」后 WS 关闭，
+      超过宽限期会自动改走 REST 轮询（K 线 / 盘口 / 标记价格），点「恢复网络」立刻重连并回补。
+    </p>
+
+    <div class="bar">
+      <button class="btn" id="btn-offline">模拟断网（触发 REST 降级）</button>
+      <button class="btn" id="btn-online">恢复网络（WS 重连）</button>
+      <button class="btn" id="btn-reload">重载历史</button>
+      <span class="chip" id="s-market" data-state="idle">行情 WS <b>idle</b></span>
+      <span class="chip" id="s-public" data-state="idle">盘口 WS <b>idle</b></span>
+      <span class="chip" id="s-fallback">降级 <b>否</b></span>
+      <span class="chip" id="s-history">历史 <b>种子</b></span>
+      <span class="chip">K 线 <b id="s-bars">0</b></span>
+      <span class="chip">最新价 <b id="s-last">-</b></span>
+    </div>
+
+    <div class="layout">
+      <div class="chart-card"><canvas id="chart" width="1000" height="460"></canvas></div>
+      <div class="book-card">
+        <div class="book-title"><b>BTCUSDT 永续 · 盘口</b><span id="s-book-seq">seq -</span></div>
+        <div id="order-book"></div>
+        <div class="prices">
+          <div class="kv"><span>标记价格</span><b id="s-mark">-</b></div>
+          <div class="kv"><span>指数价格</span><b id="s-index">-</b></div>
+          <div class="kv"><span>资金费率</span><b id="s-funding">-</b></div>
+          <div class="kv"><span>距下次结算</span><b id="s-next-funding">-</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bar" style="margin-top: 10px">
+      <span class="chip">更新计数 <b id="s-ticks">-</b></span>
+      <span class="chip">错误 <b id="s-error">—</b></span>
+      <span class="chip">数据源 <b>Binance 公共行情</b></span>
+    </div>
+
+    <div class="foot">
+      公共接口：历史 K 线 <code>GET /fapi/v1/klines?symbol=BTCUSDT&amp;interval=1m&amp;limit=300</code> · 盘口快照
+      <code>GET /fapi/v1/depth?symbol=BTCUSDT&amp;limit=20</code> · 标记价格 <code>GET /fapi/v1/premiumIndex?symbol=BTCUSDT</code>。
+      盘口用 <code>btcusdt@depth20@100ms</code>（每条都是前 20 档全量快照，直接喂 <code>DepthStore</code> 的快照消息）；
+      当前 K 线走同一个 x 就地更新（<code>CandleStream</code> 合并语义），新的一分钟自动接一根。
+      这是公共行情烟雾测试页：仅行情展示，不涉账户 / 下单（私有通道需要 API Key，不在此页范围）。
+    </div>
+
+    <script src="../node_modules/ice-render/dist/index.umd.js"></script>
+    <script src="../node_modules/@damoqiongqiu/ice-chart/dist/index.umd.js"></script>
+    <script src="../dist/index.umd.js"></script>
+    <script>
+      class BinanceFuturesPage {
+        static SYMBOL = 'BTCUSDT';
+        static INTERVAL = '1m';
+        static HISTORY_LIMIT = 300;
+        static VIEW_BARS = 120;
+        static REST_BASE = 'https://fapi.binance.com';
+        static WS_MARKET = 'wss://fstream.binance.com/market/stream';
+        static WS_PUBLIC = 'wss://fstream.binance.com/public/stream';
+        static FALLBACK_GRACE_MS = 1500;
+        static FALLBACK_INTERVAL_MS = 3000;
+        static DEPTH_LEVELS = 10;
+
+        static pad2(n) {
+          return String(n).padStart(2, '0');
+        }
+
+        static price(value, digits = 2) {
+          const n = Number(value);
+          if (!isFinite(n)) return '-';
+          return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+        }
+
+        static timeLabel(ms) {
+          const n = Number(ms);
+          if (!isFinite(n)) return String(ms);
+          const d = new Date(n);
+          return `${BinanceFuturesPage.pad2(d.getMonth() + 1)}-${BinanceFuturesPage.pad2(d.getDate())} ${BinanceFuturesPage.pad2(
+            d.getHours()
+          )}:${BinanceFuturesPage.pad2(d.getMinutes())}`;
+        }
+
+        /** REST `/fapi/v1/klines` 的 12 元组 → CandleDatum（x 用开盘时间毫秒串，字典序即时间序）。 */
+        static mapKline(row) {
+          const t = Number(row[0]);
+          return { x: String(t), at: t, o: Number(row[1]), h: Number(row[2]), l: Number(row[3]), c: Number(row[4]), v: Number(row[5]) };
+        }
+
+        /** WS `kline` 事件的 `k` 对象 → CandleDatum。 */
+        static mapWsKline(k) {
+          const t = Number(k.t);
+          return { x: String(t), at: t, o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c), v: Number(k.v) };
+        }
+
+        static normalizeLevels(levels) {
+          const out = [];
+          for (const level of levels || []) {
+            const price = Number(Array.isArray(level) ? level[0] : level && level.price);
+            const size = Number(Array.isArray(level) ? level[1] : level && level.size);
+            if (isFinite(price) && isFinite(size)) out.push({ price, size });
+          }
+          return out;
+        }
+
+        /** 合并流消息是 `{ stream, data }`；订阅回执 `{ result: null, id }` 直接丢。 */
+        static unwrap(message) {
+          if (!message || typeof message !== 'object') return null;
+          if (message.result !== undefined && message.data === undefined) return null;
+          return message.data && typeof message.data === 'object' ? message.data : message;
+        }
+
+        /** 首屏占位 K 线（网络慢 / 离线时也先有图可看；拿不到真实历史才保留它）。 */
+        static seedBars() {
+          const out = [];
+          const step = 60_000;
+          const end = Math.floor(Date.now() / step) * step;
+          const count = 150;
+          const start = end - (count - 1) * step;
+          let prevClose = 46500;
+          for (let i = 0; i < count; i++) {
+            const t = start + i * step;
+            const o = prevClose;
+            const c = Math.round((46500 + Math.sin(i / 14) * 34 + Math.sin(i / 5) * 10 + Math.sin(i * 1.7) * 6) * 10) / 10;
+            const h = Math.max(o, c) + 10 + (i % 7);
+            const l = Math.min(o, c) - 10 - (i % 5);
+            out.push({ x: String(t), at: t, o, h, l, c, v: 40 + ((i * 13) % 80) });
+            prevClose = c;
+          }
+          return out;
+        }
+
+        bars = [];
+        chart = null;
+        book = null;
+        marketHub = null;
+        publicHub = null;
+        viewKey = '';
+        disposed = false;
+        lastBook = { bids: [], asks: [], seq: 0 };
+        market = { markPrice: null, indexPrice: null, fundingRate: null, nextFundingTime: null };
+        states = { market: 'idle', public: 'idle', fallbackMarket: null, fallbackPublic: null };
+        stats = {
+          historySource: 'seed',
+          historyLoaded: false,
+          wsKline: 0,
+          fallbackKline: 0,
+          depthFrames: 0,
+          wsMark: 0,
+          loadMs: 0,
+          lastError: '',
+        };
+
+        constructor() {
+          this.bars = BinanceFuturesPage.seedBars();
+          this.book = ICETradingChart.createOrderBook(document.getElementById('order-book'), {
+            levels: BinanceFuturesPage.DEPTH_LEVELS,
+            priceFormat: (value) => BinanceFuturesPage.price(value, 2),
+            sizeFormat: (value) => Number(value).toFixed(3),
+          });
+          this.mountChart();
+          this.bind();
+          this.updateStatus();
+          this.loadHistory();
+          this.connect();
+          window.addEventListener('beforeunload', () => this.dispose());
+        }
+
+        xLabel(value) {
+          const n = Number(value);
+          return isFinite(n) && String(value).length >= 10 ? BinanceFuturesPage.timeLabel(n) : String(value);
+        }
+
+        mountChart() {
+          const data = this.bars.slice();
+          this.chart = ICETradingChart.createTradingChart(
+            'chart',
+            {
+              theme: 'dark',
+              legend: { show: false },
+              animation: { enabled: false },
+              tooltip: { trigger: 'item' },
+              xAxis: { type: 'category', formatter: (value) => this.xLabel(value), edgeLabelPadding: 8 },
+              yAxis: { position: 'right' },
+              series: [{ id: 'k', type: 'candlestick', name: `${BinanceFuturesPage.SYMBOL} ${BinanceFuturesPage.INTERVAL}`, virtual: true, data }],
+            },
+            { pricePrecision: 2 }
+          );
+          this.applyView();
+          this.chart.render();
+        }
+
+        klineTopic() {
+          const page = this;
+          return ICETradingChart.createCandleTopic({
+            name: 'kline',
+            keyOf: (params) => `${params.symbol}:${params.interval}`,
+            subscribe: (params) => ({
+              method: 'SUBSCRIBE',
+              params: [`${params.symbol.toLowerCase()}@kline_${params.interval}`],
+              id: 'kline',
+            }),
+            unsubscribe: (params) => ({
+              method: 'UNSUBSCRIBE',
+              params: [`${params.symbol.toLowerCase()}@kline_${params.interval}`],
+              id: 'kline',
+            }),
+            decode: (message) => {
+              const msg = BinanceFuturesPage.unwrap(message);
+              if (!msg || msg.e !== 'kline' || !msg.k) return null;
+              if (String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
+              const k = msg.k;
+              return { key: `${msg.s}:${k.i}`, bar: BinanceFuturesPage.mapWsKline(k), closed: k.x === true };
+            },
+            fallback: {
+              path: (params, ctx) =>
+                ICETradingChart.resolveApiUrl(
+                  ctx.baseUrl,
+                  `/fapi/v1/klines?symbol=${encodeURIComponent(params.symbol)}&interval=${encodeURIComponent(params.interval)}&limit=${
+                    BinanceFuturesPage.HISTORY_LIMIT
+                  }`
+                ),
+              parse: (body) => ({ bars: (Array.isArray(body) ? body : []).map(BinanceFuturesPage.mapKline) }),
+            },
+          });
+        }
+
+        markTopic() {
+          return {
+            name: 'mark',
+            keyOf: (params) => params.symbol,
+            subscribe: (params) => ({
+              method: 'SUBSCRIBE',
+              params: [`${params.symbol.toLowerCase()}@markPrice@1s`],
+              id: 'mark',
+            }),
+            unsubscribe: (params) => ({
+              method: 'UNSUBSCRIBE',
+              params: [`${params.symbol.toLowerCase()}@markPrice@1s`],
+              id: 'mark',
+            }),
+            decode: (message) => {
+              const msg = BinanceFuturesPage.unwrap(message);
+              if (!msg || msg.e !== 'markPriceUpdate') return null;
+              if (String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
+              return {
+                key: msg.s,
+                payload: {
+                  markPrice: Number(msg.p),
+                  indexPrice: Number(msg.i),
+                  fundingRate: Number(msg.r),
+                  nextFundingTime: Number(msg.T),
+                },
+              };
+            },
+            apply: (_store, payload) => ({ data: payload, kind: 'update' }),
+            fallback: {
+              path: (params, ctx) =>
+                ICETradingChart.resolveApiUrl(ctx.baseUrl, `/fapi/v1/premiumIndex?symbol=${encodeURIComponent(params.symbol)}`),
+              parse: (body) => ({
+                markPrice: Number(body.markPrice),
+                indexPrice: Number(body.indexPrice),
+                fundingRate: Number(body.lastFundingRate),
+                nextFundingTime: Number(body.nextFundingTime),
+              }),
+            },
+          };
+        }
+
+        depthTopic() {
+          return ICETradingChart.createDepthTopic({
+            name: 'depth',
+            keyOf: (params) => params.symbol,
+            subscribe: (params) => ({
+              method: 'SUBSCRIBE',
+              params: [`${params.symbol.toLowerCase()}@depth20@100ms`],
+              id: 'depth',
+            }),
+            unsubscribe: (params) => ({
+              method: 'UNSUBSCRIBE',
+              params: [`${params.symbol.toLowerCase()}@depth20@100ms`],
+              id: 'depth',
+            }),
+            depth: BinanceFuturesPage.DEPTH_LEVELS,
+            decode: (message) => {
+              const msg = BinanceFuturesPage.unwrap(message);
+              if (!msg || msg.e !== 'depthUpdate' || !Array.isArray(msg.b) || !Array.isArray(msg.a)) return null;
+              if (String(msg.s).toUpperCase() !== BinanceFuturesPage.SYMBOL) return null;
+              // depth20@100ms：每条都带完整前 20 档（U/u/pu 只是增量编号）→ 直接按快照消息喂 DepthStore
+              return {
+                key: msg.s,
+                message: {
+                  type: 'snapshot',
+                  seq: Number(msg.u),
+                  bids: BinanceFuturesPage.normalizeLevels(msg.b),
+                  asks: BinanceFuturesPage.normalizeLevels(msg.a),
+                },
+              };
+            },
+            fallback: {
+              path: (params, ctx) =>
+                ICETradingChart.resolveApiUrl(
+                  ctx.baseUrl,
+                  `/fapi/v1/depth?symbol=${encodeURIComponent(params.symbol)}&limit=${20}`
+                ),
+            },
+          });
+        }
+
+        connect() {
+          if (this.disposed) return;
+          const clientOptions = {
+            reconnect: { minDelayMs: 500, maxDelayMs: 8000, factor: 1.8, jitter: 0.2 },
+          };
+          const fallbackBase = {
+            apiUrl: BinanceFuturesPage.REST_BASE,
+            graceMs: BinanceFuturesPage.FALLBACK_GRACE_MS,
+            intervalMs: BinanceFuturesPage.FALLBACK_INTERVAL_MS,
+            maxIntervalMs: 12000,
+            timeoutMs: 6000,
+          };
+          this.marketHub = ICETradingChart.createRealtimeHub({
+            clientOptions: { ...clientOptions, url: BinanceFuturesPage.WS_MARKET },
+            topics: [this.klineTopic(), this.markTopic()],
+            flush: 'frame',
+            onData: (changes) => this.onMarketChanges(changes),
+            onState: (state) => {
+              this.states.market = state;
+              this.updateStatus();
+            },
+            onError: (error) => this.logError('market', error),
+            fallback: {
+              ...fallbackBase,
+              onState: (state) => {
+                this.states.fallbackMarket = state;
+                this.updateStatus();
+              },
+            },
+          });
+          this.publicHub = ICETradingChart.createRealtimeHub({
+            clientOptions: { ...clientOptions, url: BinanceFuturesPage.WS_PUBLIC },
+            topics: [this.depthTopic()],
+            flush: 'frame',
+            onData: (changes) => this.onDepthChanges(changes),
+            onState: (state) => {
+              this.states.public = state;
+              this.updateStatus();
+            },
+            onError: (error) => this.logError('public', error),
+            fallback: {
+              ...fallbackBase,
+              onState: (state) => {
+                this.states.fallbackPublic = state;
+                this.updateStatus();
+              },
+            },
+          });
+          const params = { symbol: BinanceFuturesPage.SYMBOL, interval: BinanceFuturesPage.INTERVAL };
+          this.marketHub.subscribe('kline', params);
+          this.marketHub.subscribe('mark', { symbol: BinanceFuturesPage.SYMBOL });
+          this.publicHub.subscribe('depth', { symbol: BinanceFuturesPage.SYMBOL });
+          this.marketHub.client.connect();
+          this.publicHub.client.connect();
+        }
+
+        async loadHistory() {
+          const started = performance.now();
+          const url = `${BinanceFuturesPage.REST_BASE}/fapi/v1/klines?symbol=${BinanceFuturesPage.SYMBOL}&interval=${
+            BinanceFuturesPage.INTERVAL
+          }&limit=${BinanceFuturesPage.HISTORY_LIMIT}`;
+          try {
+            const res = await fetch(url, { cache: 'no-store' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const rows = await res.json();
+            if (!Array.isArray(rows) || !rows.length) throw new Error('响应为空');
+            const bars = rows.map(BinanceFuturesPage.mapKline);
+            this.bars = bars;
+            this.stats.historySource = 'binance';
+            this.stats.historyLoaded = true;
+            this.stats.loadMs = Math.round(performance.now() - started);
+            this.viewKey = '';
+            this.syncChart();
+            if (this.chart) this.chart.render();
+          } catch (error) {
+            this.stats.lastError = `历史 K 线：${error && error.message ? error.message : error}`;
+          }
+          this.updateStatus();
+        }
+
+        onMarketChanges(changes) {
+          let klineChanged = false;
+          for (const change of changes) {
+            if (change.topic === 'kline') {
+              const stream = change.data;
+              const live = stream && stream.bars ? stream.bars() : [];
+              for (const bar of live) this.mergeBar(bar);
+              if (change.kind === 'load') this.stats.fallbackKline += 1;
+              else this.stats.wsKline += 1;
+              klineChanged = true;
+            } else if (change.topic === 'mark' && change.data) {
+              this.market = { ...this.market, ...change.data };
+              this.stats.wsMark += 1;
+            }
+          }
+          if (klineChanged) this.syncChart();
+          this.updateStatus();
+        }
+
+        onDepthChanges(changes) {
+          for (const change of changes) {
+            if (change.topic !== 'depth') continue;
+            const store = change.data;
+            const book = store && store.book ? store.book() : null;
+            if (!book) continue;
+            this.lastBook = { bids: book.bids.slice(), asks: book.asks.slice(), seq: book.seq };
+            this.stats.depthFrames += 1;
+            const mid = this.lastPrice();
+            if (this.book) {
+              this.book.update(
+                { bids: this.lastBook.bids, asks: this.lastBook.asks },
+                mid === null ? undefined : { mid }
+              );
+            }
+          }
+          this.updateStatus();
+        }
+
+        mergeBar(bar) {
+          if (!bar || bar.x === undefined || bar.x === null) return;
+          const key = String(bar.x);
+          const bars = this.bars;
+          if (!bars.length) {
+            bars.push(bar);
+            return;
+          }
+          const last = bars[bars.length - 1];
+          const lastKey = String(last.x);
+          if (key === lastKey) {
+            bars[bars.length - 1] = { ...last, ...bar };
+            return;
+          }
+          if (key > lastKey) {
+            bars.push(bar);
+            if (bars.length > BinanceFuturesPage.HISTORY_LIMIT) bars.splice(0, bars.length - BinanceFuturesPage.HISTORY_LIMIT);
+            return;
+          }
+          const idx = bars.findIndex((item) => String(item.x) === key);
+          if (idx >= 0) bars[idx] = { ...bars[idx], ...bar };
+        }
+
+        lastPrice() {
+          if (!this.bars.length) return null;
+          const value = Number(this.bars[this.bars.length - 1].c);
+          return isFinite(value) ? value : null;
+        }
+
+        syncChart() {
+          if (!this.chart || !this.bars.length) return;
+          const snapshot = this.bars.slice();
+          const up = ICETradingChart.DEFAULT_UP_COLOR || '#ef4444';
+          const down = ICETradingChart.DEFAULT_DOWN_COLOR || '#10b981';
+          const volumes = snapshot.map((bar) => ({ x: bar.x, value: bar.v, color: bar.c >= bar.o ? up : down }));
+          this.chart.batch(() => {
+            this.chart.setData('k', snapshot);
+            this.chart.setData('k__volume', volumes);
+          });
+          this.applyView();
+        }
+
+        applyView() {
+          if (!this.chart || !this.bars.length) return;
+          const visible = this.bars.slice(-BinanceFuturesPage.VIEW_BARS);
+          let min = Infinity;
+          let max = -Infinity;
+          for (const bar of visible) {
+            if (bar.l < min) min = bar.l;
+            if (bar.h > max) max = bar.h;
+          }
+          if (!(max > min)) {
+            min -= 1;
+            max += 1;
+          }
+          const pad = (max - min) * 0.06 || 1;
+          const low = min - pad;
+          const high = max + pad;
+          const first = visible[0].x;
+          const last = visible[visible.length - 1].x;
+          const key = `${first}|${last}|${low}|${high}`;
+          if (key === this.viewKey) return;
+          this.viewKey = key;
+          this.chart.setDomain('x', [first, last], 'api');
+          this.chart.setDomain('y', [low, high], 'api');
+        }
+
+        logError(scope, error) {
+          const message = error && error.message ? error.message : String(error);
+          this.stats.lastError = `${scope}: ${message}`;
+          this.updateStatus();
+        }
+
+        bind() {
+          document.getElementById('btn-offline').addEventListener('click', () => {
+            window.dispatchEvent(new Event('offline'));
+          });
+          document.getElementById('btn-online').addEventListener('click', () => {
+            window.dispatchEvent(new Event('online'));
+          });
+          document.getElementById('btn-reload').addEventListener('click', () => {
+            this.loadHistory();
+          });
+        }
+
+        updateStatus() {
+          const setText = (id, text) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = text;
+          };
+          const setChip = (id, state, text) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.dataset.state = state;
+            const b = el.querySelector('b');
+            if (b) b.textContent = text;
+          };
+          const fbList = [this.states.fallbackMarket, this.states.fallbackPublic].filter(Boolean);
+          const fbActive = fbList.some((state) => state.active);
+          const fbKeys = [];
+          let fbFailures = 0;
+          for (const state of fbList) {
+            for (const key of state.keys || []) if (!fbKeys.includes(key)) fbKeys.push(key);
+            if (state.failures > fbFailures) fbFailures = state.failures;
+          }
+          setChip('s-market', this.states.market, this.states.market);
+          setChip('s-public', this.states.public, this.states.public);
+          const fbEl = document.getElementById('s-fallback');
+          if (fbEl) {
+            fbEl.dataset.state = fbActive ? 'fallback' : 'idle';
+            const b = fbEl.querySelector('b');
+            if (b) b.textContent = fbActive ? `REST 轮询中（${fbKeys.length} 路，失败 ${fbFailures}）` : '否';
+          }
+          setChip('s-history', this.stats.historyLoaded ? 'open' : 'idle', this.stats.historyLoaded ? `REST ${this.stats.loadMs}ms` : '种子');
+          setText('s-bars', String(this.bars.length));
+          const last = this.lastPrice();
+          const lastEl = document.getElementById('s-last');
+          if (lastEl) {
+            lastEl.textContent = last === null ? '-' : BinanceFuturesPage.price(last, 2);
+            const prev = this.bars.length > 1 ? Number(this.bars[this.bars.length - 2].c) : last;
+            lastEl.className = last === null || prev === null ? '' : last >= prev ? 'up' : 'down';
+          }
+          setText('s-mark', this.market.markPrice === null ? '-' : BinanceFuturesPage.price(this.market.markPrice, 2));
+          setText('s-index', this.market.indexPrice === null ? '-' : BinanceFuturesPage.price(this.market.indexPrice, 2));
+          setText('s-funding', this.market.fundingRate === null ? '-' : `${(this.market.fundingRate * 100).toFixed(4)}%`);
+          setText('s-next-funding', this.market.nextFundingTime ? BinanceFuturesPage.timeLabel(this.market.nextFundingTime) : '-');
+          setText('s-book-seq', `seq ${this.lastBook.seq || '-'}`);
+          setText(
+            's-ticks',
+            `K ${this.stats.wsKline} · 回补 ${this.stats.fallbackKline} · 盘口 ${this.stats.depthFrames} · 标记 ${this.stats.wsMark}`
+          );
+          setText('s-error', this.stats.lastError || '—');
+        }
+
+        dispose() {
+          this.disposed = true;
+          if (this.marketHub) this.marketHub.dispose();
+          if (this.publicHub) this.publicHub.dispose();
+          if (this.chart) this.chart.destroy();
+          this.marketHub = null;
+          this.publicHub = null;
+          this.chart = null;
+        }
+      }
+
+      const demo = new BinanceFuturesPage();
+      window.__binanceDemo = demo;
+    </script>
+  </body>
+</html>

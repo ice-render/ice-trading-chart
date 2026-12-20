@@ -474,6 +474,9 @@ const cross = createCrosshair({
 
 - `examples/terminal.html` —— 完整交易终端屏，把库的能力一次串起来。
 - `examples/workbench.html` —— 工作台：多图网格（1/2/4/8）、对比叠加、布局保存/恢复、CSV / PNG（含画线层合成）导出、预警触发日志、回放（播放/暂停）。
+- `examples/streaming-candles.html` —— 大窗口 K 线流（列存 + 环形缓冲），环形追加 vs 全量 setOption 对比。
+- `examples/binance-futures.html` —— **真实公共行情**（Binance USDⓈ-M 合约 · BTCUSDT 永续 · 1m）：REST 历史 + 两条公共 WS（`market` 流：kline / markPrice@1s；`public` 流：depth20@100ms）+ `createOrderBook` 盘口 + 断网自动 REST 降级 / 恢复重连。页面不配 API Key、只读行情；也带种子数据，网络不可达时仍可打开看交互。
+  - 真实联网观测（非门禁）：`node scripts/verify-binance-live.mjs [截图路径]` —— 用 Playwright 真连 Binance 公共接口，断言历史 / K 线 / 标记价 / 盘口 / 断网降级 / 恢复重连全链路，并截图。
 
 ```bash
 npm run build && npx http-server . -p 8102 -c-1

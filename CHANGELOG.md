@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.6] - 2026-12-20
+
+### 新增：Binance 合约公共行情真实数据示例 + 确定性 e2e + 联网验证脚本
+
+- `examples/binance-futures.html`：接 Binance USDⓈ-M 合约**公共**行情（BTCUSDT 永续 · 1m，免 API Key）：REST 历史 300 根 + 两条公共 WS（`market` 流 `kline_1m` / `markPrice@1s`，`public` 流 `depth20@100ms`）+ `createOrderBook` 盘口 + 标记价/指数价/资金费率 + 两个 hub 配 `fallback.apiUrl` 演示断网 REST 降级 / 恢复 WS 重连；首屏有种子 K 线（网络慢/离线也能看）；
+- `scripts/verify-binance-live.mjs`（非门禁）：Playwright 真连 Binance 公共接口，断言 REST 历史 / K 线 / 标记价 / 盘口 / 断网降级 / 恢复重连全链路并截图；
+- `e2e/binance-example.spec.ts`（门禁，确定性）：`page.route` + `page.routeWebSocket` 拦截并喂真实报文形状（kline / markPriceUpdate / depthUpdate 快照、REST 12 元组 K 线 / 盘口 / premiumIndex），覆盖历史加载 → 当前根就地更新 → 追加新根 → 标记价 → 盘口（同帧合并）→ 断网 REST 降级回写 → 恢复重连；
+- 文档：README 示例页列表新增本页与联网验证命令；AGENTS 记录合约 WS 前缀拆分（market / public / private、旧 `/ws` 路径不推 kline）、`depth20@100ms` 全量快照语义、REST 12 元组与盘口/premiumIndex 形状、x 用毫秒串等约定。
+
 ## [0.6.5] - 2026-12-20
 
 ### 新增：实时层 REST 降级（WS 断开后自动走 API，可选）
