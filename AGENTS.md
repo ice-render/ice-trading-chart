@@ -1269,3 +1269,15 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - **外壳组件**（`src/shell/`）：`surface.ts` 的 `createChartSurface` 负责覆盖层对齐画布（不要再用 `inset:0` 直接贴容器 —— 有 padding 会错位）；
   `createChartKeyboard` 已由示例页使用；其余组件在库模块层，示例页逐项迁移时保持既有 e2e 行为不变。
 - 本批测试：`tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`。
+
+### 示例页的指标面板与控制器（2026-12-20 第二批）
+
+- `examples/terminal.html` 的 `initIndicators()` 在 `mount()` 里建控制器（在 stack / readout / drawing 之后、mountFeed 之前），
+  初始 5 个实例（ma/ema/boll/macd/rsi）按旧默认状态装入；之后 `stack.refresh({ preserveView: true })` 刷一次。
+- **旧字段是镜像**：`onIndicatorChange → syncIndicatorMirrors()` 把控制器状态抄回 `macdParams / rsiPeriod / maPeriods /
+  emaPeriods / bollPeriod / indicators / paneKind`；`__page` 契约与既有 e2e 依赖这些字段，不要删。
+- 开关唯一入口 `setIndicator(id, next, ctx)`：macd/rsi 保持单选（`setVisible` 互斥）；其它叠加/副图指标走 `toggle / add / setVisible`。
+  面板行属性：原有项 `data-ind`（ma/ema/boll）与 `data-pane`（macd/rsi）不动；新增叠加 `data-ind`、新增副图 `data-study`。
+- 参数输入 `onPanelInput` 批量写控制器时用 `indicatorSyncing = true` 静默，最后 `onIndicatorChange()` 统一刷新一次；
+  MACD 慢线 ≤ 快线时补成 `fast + 1`。
+- 副图图例 `renderPaneTitles`：MACD / RSI 单指标保持旧文案格式（e2e 依赖 `MACD6 26 9`）；其它走通用「名称 参数 各序列值」。

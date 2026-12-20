@@ -1272,6 +1272,9 @@
         customIntervals = {};
         customFormOpen = false;
         paneKind = 'macd';
+        /** 指标控制器（库组件）：实例 / 参数 / 叠加与副图系列都由它管；下面的参数与 indicators 字段是镜像。 */
+        indicatorController = null;
+        indicatorSyncing = false;
         position = null;
         orders = [];
         orderSeq = 0;
@@ -1415,6 +1418,68 @@
           }
         }
 
+        /** 建指标控制器：把原有 5 个指标按默认状态装进去（参数与旧字段一致）。 */
+        initIndicators() {
+          const controller = ICETradingChart.createIndicatorController({
+            getCandles: () => this.indicatorSource,
+            getVisibleCandles: () => ({ ...this.candleSeries, data: this.visibleCandles() }),
+            upColor: () => this.upColor,
+            downColor: () => this.downColor,
+            palette: ['#f0b90b', '#b57bff', '#848e9c', '#0ecb81', '#f6465d'],
+            onChange: () => this.onIndicatorChange(),
+          });
+          this.indicatorController = controller;
+          this.indicatorSyncing = true;
+          controller.add('ma', { params: { periods: this.maPeriods.slice() }, visible: !!this.indicators.ma });
+          controller.add('ema', { params: { periods: this.emaPeriods.slice() }, visible: !!this.indicators.ema });
+          controller.add('boll', { params: { period: this.bollPeriod, multiplier: 2 }, visible: !!this.indicators.boll });
+          controller.add('macd', { params: { ...this.macdParams }, visible: this.paneKind === 'macd' });
+          controller.add('rsi', { params: { period: this.rsiPeriod }, visible: this.paneKind === 'rsi' });
+          this.indicatorSyncing = false;
+          this.stack.refresh({ animate: false, preserveView: true });
+        }
+
+        /** 控制器状态变了：同步旧字段镜像 → 刷新面板 / 图表 / 工具条（初始化阶段静默）。 */
+        onIndicatorChange() {
+          this.syncIndicatorMirrors();
+          if (this.indicatorSyncing) return;
+          this.paneKey = '';
+          this.readoutSig = '';
+          if (this.panels && this.panels.indicators) this.fillPanel('indicators');
+          this.invalidate();
+          if (this.toolbar) this.toolbar.update();
+        }
+
+        /** 把控制器里的真实状态抄回旧字段（macdParams / rsiPeriod / maPeriods / indicators / paneKind）。 */
+        syncIndicatorMirrors() {
+          const controller = this.indicatorController;
+          if (!controller) return;
+          const first = (id) => controller.list().find((item) => item.id === id) || null;
+          const ma = first('ma');
+          if (ma && Array.isArray(ma.params.periods)) this.maPeriods = ma.params.periods.slice();
+          const ema = first('ema');
+          if (ema && Array.isArray(ema.params.periods)) this.emaPeriods = ema.params.periods.slice();
+          const boll = first('boll');
+          if (boll) this.bollPeriod = Number(boll.params.period) || this.bollPeriod;
+          const macd = first('macd');
+          if (macd) {
+            this.macdParams = {
+              fast: Number(macd.params.fast) || 12,
+              slow: Number(macd.params.slow) || 26,
+              signal: Number(macd.params.signal) || 9,
+            };
+          }
+          const rsi = first('rsi');
+          if (rsi) this.rsiPeriod = Number(rsi.params.period) || this.rsiPeriod;
+          this.indicators = {
+            ma: controller.isActive('ma'),
+            ema: controller.isActive('ema'),
+            boll: controller.isActive('boll'),
+          };
+          if (controller.isActive('rsi')) this.paneKind = 'rsi';
+          else if (controller.isActive('macd')) this.paneKind = 'macd';
+        }
+
         /** 阳线空心 = 图表类型选了「空心蜡烛」。 */
         get hollow() {
           return this.chartType === 'hollow';
@@ -1509,6 +1574,8 @@
 
         /** 主图叠加（在渲染窗口的真实 K 上算）。 */
         get overlaySeries() {
+          if (this.indicatorController) return this.indicatorController.overlaySeries();
+          // 首帧（建栈时控制器还没建）沿用旧的装配
           const spec = { palette: ['#f0b90b', '#b57bff', '#848e9c', '#0ecb81', '#f6465d'] };
           spec.messages = this.messages;
           if (this.indicators.ma) spec.ma = this.maPeriods.slice();
@@ -1690,6 +1757,24 @@
         }
 
         get indicatorPaneOption() {
+          if (this.indicatorController) {
+            const built = this.indicatorController.paneBuild('indicator');
+            const axis = built.axis;
+            return {
+              legend: { show: false },
+              animation: { enabled: false },
+              tooltip: { show: false },
+              interaction: TerminalPage.INTERACTION,
+              crosshair: { ...TerminalPage.CROSSHAIR, lineColor: TerminalPage.RULER_COLOR },
+              grid: TerminalPage.GRID,
+              xAxis: { type: 'category', formatter: (value) => this.displayLabel(value), edgeLabelPadding: 8 },
+              margin: { top: 2, right: 16, bottom: 0, left: 2 },
+              yAxis: { position: 'right', nice: false, min: axis ? axis.min : undefined, max: axis ? axis.max : undefined },
+              series: built.series.concat(this.blankAnchor),
+              annotation: built.annotation,
+            };
+          }
+          // 首帧（建栈时控制器还没建）沿用旧的装配
           if (this.paneKind === 'rsi') {
             const built = ICETradingChart.createRsiPaneOption(this.indicatorSource, { period: this.rsiPeriod, messages: this.messages });
             return {
@@ -2201,6 +2286,8 @@
           document.getElementById('b-levels').textContent = this.t('book.levels', { n: TerminalPage.LEVELS });
           this.renderDrawings();
           this.applyI18n();
+          // 指标控制器（需要 stack / readout / drawing 就位之后才建；建完把当前指标刷到图上）
+          this.initIndicators();
           // 行情放在最后接：盘口 / 成交 / 持仓三个容器都建好了，第一条推送进来就能画
           this.mountFeed();
           // 盘口两侧锁成整数行（买卖对称的收尾，见 syncBookHeights）
@@ -2537,7 +2624,7 @@
             {
               id: 'indicators',
               icon: 'indicators',
-              active: () => !!(this.indicators.ma || this.indicators.ema || this.indicators.boll),
+              active: () => (this.indicatorController ? this.indicatorController.list().some((item) => item.visible) : !!(this.indicators.ma || this.indicators.ema || this.indicators.boll)),
               menu: (ctx) => this.panel('indicators', ctx),
             },
             {
@@ -2577,13 +2664,19 @@
           ];
         }
 
-        /** 指标清单（内置「指标」项的读法）：主图叠加那三个。 */
+        /** 指标清单（内置「指标」项的读法）：全部主图叠加指标，勾选态从控制器读。 */
         indicatorList() {
-          return [
-            { id: 'ma', label: `均线 MA(${this.maPeriods.join(',')})`, on: !!this.indicators.ma },
-            { id: 'ema', label: `均线 EMA(${this.emaPeriods.join(',')})`, on: !!this.indicators.ema },
-            { id: 'boll', label: `布林带 BOLL(${this.bollPeriod},2)`, on: !!this.indicators.boll },
-          ];
+          const controller = this.indicatorController;
+          if (!controller) return [];
+          return ICETradingChart.listIndicators()
+            .filter((descriptor) => descriptor.kind === 'overlay')
+            .map((descriptor) => {
+              const on = controller.isActive(descriptor.id);
+              if (descriptor.id === 'ma') return { id: 'ma', label: `均线 MA(${this.maPeriods.join(',')})`, on };
+              if (descriptor.id === 'ema') return { id: 'ema', label: `均线 EMA(${this.emaPeriods.join(',')})`, on };
+              if (descriptor.id === 'boll') return { id: 'boll', label: `布林带 BOLL(${this.bollPeriod},2)`, on };
+              return { id: descriptor.id, label: descriptor.title, on };
+            });
         }
 
         /** 「显示」里的三个开关（内置项的读法）；id 与 `setDisplay()` 一一对应。 */
@@ -2664,7 +2757,7 @@
          * 状态分叉不可能出现：状态只有图表那一份真相，工具条每次 `update()` 现读。
          */
         onPanelClick(name, event, ctx) {
-          const target = event.target.closest ? event.target.closest('[data-interval],[data-star],[data-type],[data-ind],[data-pane],[data-tool],[data-action],[data-scheme],[data-display],[data-theme],[data-lang],[data-custom],[data-alert]') : null;
+          const target = event.target.closest ? event.target.closest('[data-interval],[data-star],[data-type],[data-ind],[data-pane],[data-study],[data-tool],[data-action],[data-scheme],[data-display],[data-theme],[data-lang],[data-custom],[data-alert]') : null;
           if (!target) return;
           const read = (key) => target.getAttribute(key);
           const star = read('data-star');
@@ -2691,9 +2784,11 @@
           if (chartType) return this.setChartType(chartType, ctx);
 
           const ind = read('data-ind');
-          if (ind) return this.setIndicator(ind, !this.indicators[ind], ctx);
+          if (ind) return this.setIndicator(ind, undefined, ctx);
           const pane = read('data-pane');
           if (pane) return this.setPaneKind(pane);
+          const study = read('data-study');
+          if (study) return this.setIndicator(study, undefined, ctx);
           const tool = read('data-tool');
           if (tool) return this.setDrawingTool(this.drawing && this.drawing.mode() === tool ? null : tool, ctx);
           const action = read('data-action');
@@ -2745,12 +2840,30 @@
           return this.setHint(`图表类型：${this.chartTypeLabel()}`);
         }
 
-        /** 指标开关：主图叠加那三个（副图类型走 `setPaneKind`）。 */
+        /**
+         * 指标开关（统一的唯一入口）：叠加指标多选、MACD/RSI 保持旧单选、新副图指标可多开。
+         * 状态真相在控制器；旧字段在 `onIndicatorChange → syncIndicatorMirrors` 里同步。
+         */
         setIndicator(id, next, ctx) {
-          if (this.indicators[id] === undefined) return undefined;
-          this.indicators[id] = next === undefined ? !this.indicators[id] : !!next;
-          this.invalidate();
-          this.renderToolbar();
+          const controller = this.indicatorController;
+          const descriptor = ICETradingChart.getIndicator(id);
+          if (!controller || !descriptor) return undefined;
+          const active = controller.isActive(id);
+          const desired = next === undefined ? !active : !!next;
+          if (id === 'macd' || id === 'rsi') {
+            // 旧的副图类型是单选：开一个关另一个
+            if (desired) {
+              controller.setVisible('macd', id === 'macd');
+              controller.setVisible('rsi', id === 'rsi');
+            } else {
+              controller.setVisible(id, false);
+            }
+          } else if (desired) {
+            if (controller.has(id)) controller.setVisible(id, true);
+            else controller.add(id, descriptor.kind === 'pane' ? { paneId: 'indicator' } : {});
+          } else {
+            controller.setVisible(id, false);
+          }
           // 指标是**多选**：勾完不关面板（连着勾几个不用反复点开）—— 这里故意不调 ctx.closeMenu()
           void ctx;
           return undefined;
@@ -2758,10 +2871,10 @@
 
         /** 副图类型：MACD / RSI（单选）。 */
         setPaneKind(kind) {
-          if (!kind || kind === this.paneKind) return undefined;
-          this.paneKind = kind;
-          this.stack.refresh({ animate: false, preserveView: true });
-          this.renderToolbar();
+          if (!kind || !this.indicatorController) return undefined;
+          if (kind !== 'macd' && kind !== 'rsi') return undefined;
+          this.indicatorController.setVisible('macd', kind === 'macd');
+          this.indicatorController.setVisible('rsi', kind === 'rsi');
           return undefined;
         }
 
@@ -3061,7 +3174,7 @@
           const param = (key, value, label) =>
             `<label class="tb-param">${label}<input type="number" min="2" max="200" step="1" data-param="${key}" value="${value}" /></label>`;
           const macd = this.macdParams;
-          return (
+          const legacy = (
             '<div class="tb-title">主图叠加</div>' +
             row('ma', `均线 MA(${this.maPeriods.join(',')})`, this.indicators.ma) +
             row('ema', `均线 EMA(${this.emaPeriods.join(',')})`, this.indicators.ema) +
@@ -3080,6 +3193,23 @@
             param('emaFast', this.emaPeriods[0], 'EMA1') +
             param('emaSlow', this.emaPeriods[1], 'EMA2') +
             param('boll', this.bollPeriod, 'BOLL')
+          );
+          const controller = this.indicatorController;
+          if (!controller) return legacy;
+          const legacyIds = ['ma', 'ema', 'boll', 'macd', 'rsi'];
+          const extra = ICETradingChart.listIndicators().filter((descriptor) => legacyIds.indexOf(descriptor.id) < 0);
+          if (!extra.length) return legacy;
+          const item = (descriptor) => {
+            const on = controller.isActive(descriptor.id);
+            const attr = descriptor.kind === 'overlay' ? 'data-ind' : 'data-study';
+            return `<div class="tb-item ${on ? 'active' : ''}" ${attr}="${descriptor.id}"><span class="tb-mark">${on ? '✓' : ''}</span>${descriptor.title}</div>`;
+          };
+          const overlays = extra.filter((descriptor) => descriptor.kind === 'overlay');
+          const panes = extra.filter((descriptor) => descriptor.kind === 'pane');
+          return (
+            legacy +
+            (overlays.length ? '<div class="tb-title">更多主图叠加</div>' + overlays.map(item).join('') : '') +
+            (panes.length ? '<div class="tb-title">更多副图指标</div>' + panes.map(item).join('') : '')
           );
         }
 
@@ -4216,27 +4346,36 @@
           const input = event.target;
           const key = input && input.getAttribute ? input.getAttribute('data-param') : null;
           if (!key) return;
+          const controller = this.indicatorController;
+          if (!controller) return;
           const value = Number(input.value);
           if (!isFinite(value)) return;
           const period = Math.max(2, Math.min(200, Math.round(value)));
           input.value = String(period);
-          if (key === 'macdFast') this.macdParams = { ...this.macdParams, fast: period };
-          else if (key === 'macdSlow') this.macdParams = { ...this.macdParams, slow: period };
-          else if (key === 'macdSignal') this.macdParams = { ...this.macdParams, signal: period };
-          else if (key === 'rsi') this.rsiPeriod = period;
-          // 只替换被改的那一档、**后面的周期原样保留**（默认三条 7/25/99，改快线不能把 99 丢掉）
-          else if (key === 'maFast') this.maPeriods = [period].concat(this.maPeriods.slice(1));
-          else if (key === 'maSlow') this.maPeriods = [this.maPeriods[0], period].concat(this.maPeriods.slice(2));
-          else if (key === 'emaFast') this.emaPeriods = [period, this.emaPeriods[1]];
-          else if (key === 'emaSlow') this.emaPeriods = [this.emaPeriods[0], period];
-          else if (key === 'boll') this.bollPeriod = period;
-          if (this.macdParams.slow <= this.macdParams.fast) {
-            this.macdParams = { ...this.macdParams, slow: this.macdParams.fast + 1 };
+          const paramsOf = (id) => controller.getParams(id) || {};
+          // 一次输入里可能改多条（MACD 快慢约束会再改一次慢线）：批量期间静默，最后统一刷新一次
+          this.indicatorSyncing = true;
+          if (key === 'macdFast') controller.setParams('macd', { fast: period });
+          else if (key === 'macdSlow') controller.setParams('macd', { slow: period });
+          else if (key === 'macdSignal') controller.setParams('macd', { signal: period });
+          else if (key === 'rsi') controller.setParams('rsi', { period });
+          else if (key === 'maFast' || key === 'maSlow') {
+            const current = (paramsOf('ma').periods || this.maPeriods).slice();
+            if (key === 'maFast') current[0] = period;
+            else current[1] = period;
+            controller.setParams('ma', { periods: current });
+          } else if (key === 'emaFast' || key === 'emaSlow') {
+            const current = (paramsOf('ema').periods || this.emaPeriods).slice();
+            if (key === 'emaFast') current[0] = period;
+            else current[1] = period;
+            controller.setParams('ema', { periods: current });
+          } else if (key === 'boll') controller.setParams('boll', { period });
+          const macdNow = paramsOf('macd');
+          if (Number(macdNow.slow) <= Number(macdNow.fast)) {
+            controller.setParams('macd', { slow: Number(macdNow.fast) + 1 });
           }
-          this.paneKey = '';
-          this.readoutSig = '';
-          this.renderToolbar();
-          this.invalidate();
+          this.indicatorSyncing = false;
+          this.onIndicatorChange();
         }
 
         /**
@@ -4853,24 +4992,89 @@
           }
           const indicator = this.chrome.indicatorTitle;
           if (!indicator) return;
-          const data = this.paneIndicator;
-          const at = (series) => {
-            const value = series && series[reading.index];
-            return value === null || value === undefined ? '-' : TerminalPage.round2(value);
-          };
-          if (data.kind === 'rsi') {
-            const value = at(data.rsi);
+          const controller = this.indicatorController;
+          const fmt = (value) => (value === null || value === undefined ? '-' : TerminalPage.round2(value));
+          const at = (series) => fmt(series && series[reading.index]);
+          if (!controller) {
+            const data = this.paneIndicator;
+            if (data.kind === 'rsi') {
+              const value = at(data.rsi);
+              indicator.innerHTML =
+                `<span class="name">RSI</span><span class="arg">${this.rsiPeriod}</span>` +
+                `<span class="val ${typeof value === 'number' && value >= 50 ? 'up' : 'down'}">${value}</span>`;
+              return;
+            }
+            const histogram = data.histogram && data.histogram[reading.index];
             indicator.innerHTML =
-              `<span class="name">RSI</span><span class="arg">${this.rsiPeriod}</span>` +
-              `<span class="val ${typeof value === 'number' && value >= 50 ? 'up' : 'down'}">${value}</span>`;
+              `<span class="name">MACD</span><span class="arg">${this.macdParams.fast} ${this.macdParams.slow} ${this.macdParams.signal}</span>` +
+              `<span class="val" style="color:${TerminalPage.DIF_COLOR}">DIF ${at(data.dif)}</span>` +
+              `<span class="val" style="color:${TerminalPage.DEA_COLOR}">DEA ${at(data.dea)}</span>` +
+              `<span class="val ${histogram !== null && histogram !== undefined && histogram < 0 ? 'down' : 'up'}">MACD ${at(data.histogram)}</span>`;
             return;
           }
-          const histogram = data.histogram && data.histogram[reading.index];
-          indicator.innerHTML =
-            `<span class="name">MACD</span><span class="arg">${this.macdParams.fast} ${this.macdParams.slow} ${this.macdParams.signal}</span>` +
-            `<span class="val" style="color:${TerminalPage.DIF_COLOR}">DIF ${at(data.dif)}</span>` +
-            `<span class="val" style="color:${TerminalPage.DEA_COLOR}">DEA ${at(data.dea)}</span>` +
-            `<span class="val ${histogram !== null && histogram !== undefined && histogram < 0 ? 'down' : 'up'}">MACD ${at(data.histogram)}</span>`;
+          const visible = controller.list().filter((item) => {
+            if (!item.visible) return false;
+            const descriptor = ICETradingChart.getIndicator(item.id);
+            return !!(descriptor && descriptor.kind === 'pane' && (item.paneId || 'indicator') === 'indicator');
+          });
+          if (!visible.length) {
+            indicator.innerHTML = '';
+            return;
+          }
+          if (visible.length === 1 && visible[0].id === 'rsi') {
+            const result = controller.resultOf(visible[0].uid);
+            const series = result && result.series[0] ? result.series[0].data : [];
+            const value = series[reading.index];
+            const text = fmt(value);
+            const period = Number(visible[0].params.period) || this.rsiPeriod;
+            indicator.innerHTML =
+              `<span class="name">RSI</span><span class="arg">${period}</span>` +
+              `<span class="val ${typeof value === 'number' && value >= 50 ? 'up' : 'down'}">${text}</span>`;
+            return;
+          }
+          if (visible.length === 1 && visible[0].id === 'macd') {
+            const params = visible[0].params;
+            const result = controller.resultOf(visible[0].uid);
+            const pick = (key) => {
+              const found = result ? result.series.find((one) => one.key === key) : null;
+              return found ? found.data[reading.index] : null;
+            };
+            const dif = pick('dif');
+            const dea = pick('dea');
+            const hist = pick('hist');
+            indicator.innerHTML =
+              `<span class="name">MACD</span><span class="arg">${params.fast} ${params.slow} ${params.signal}</span>` +
+              `<span class="val" style="color:${TerminalPage.DIF_COLOR}">DIF ${fmt(dif)}</span>` +
+              `<span class="val" style="color:${TerminalPage.DEA_COLOR}">DEA ${fmt(dea)}</span>` +
+              `<span class="val ${hist !== null && hist !== undefined && hist < 0 ? 'down' : 'up'}">MACD ${fmt(hist)}</span>`;
+            return;
+          }
+          // 多个 / 其它指标：每个指标一组「名称 参数 各序列当前值」
+          const blocks = [];
+          for (const instance of visible) {
+            const descriptor = ICETradingChart.getIndicator(instance.id);
+            const result = controller.resultOf(instance.uid);
+            if (!descriptor || !result) continue;
+            const args = [];
+            for (const spec of descriptor.params) {
+              const raw = instance.params[spec.id];
+              args.push(Array.isArray(raw) ? raw.join(',') : String(raw));
+            }
+            const values = result.series
+              .map((spec) => {
+                const v = spec.data[reading.index];
+                const text = v === null || v === undefined ? '-' : TerminalPage.round2(v);
+                const color = spec.color ? ` style="color:${spec.color}"` : '';
+                return `<span class="val"${color}>${spec.label} ${text}</span>`;
+              })
+              .join('');
+            blocks.push(
+              `<span class="name">${descriptor.title}</span>` +
+                (args.length ? `<span class="arg">${args.join(' ')}</span>` : '') +
+                values
+            );
+          }
+          indicator.innerHTML = blocks.join(' ');
         }
 
         /** 外壳同步：按几何签名增量写 DOM（每帧无条件写会掉帧）。 */

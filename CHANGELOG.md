@@ -19,16 +19,17 @@
 - **外壳组件**（`src/shell/` + `src/shell.ts` 出口）：`createChartSurface`（覆盖层对齐画布）、`createPriceLine`、`createCrosshair`、`createExtremaMarkers`、`createSessionLines`、`createSeriesLegend`、`createCountdown`、`createChartKeyboard`、`createAxisGestures`（标尺命中 / 双击自适应 / 滚轮缩放 / 拖拽缩放 / 右键 / 触摸板横向平移）。
 - **`PaneStack`**：新增 `ids`（全部 pane id）、`setPaneWeight(id, weight)`（运行中调整高度权重并重排）。
 - 示例页的键盘手势改用库组件 `createChartKeyboard`（行为不变，e2e 覆盖）。
+- **示例页「指标」面板接入控制器**：主图叠加 3 个原有项 + MACD/RSI 保持单选语义不变，新增「更多主图叠加 / 更多副图指标」两节（全部 23 个指标可开 / 关；可多个副图指标并存同一 pane）；旧字段（`macdParams / rsiPeriod / maPeriods / indicators / paneKind`）保留为控制器镜像，既有 e2e 与 `__page` 契约不变。新增 `e2e/indicators-panel.spec.ts`（3 条）。
 
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **341**（29 套）；e2e 44 条全绿。
+- 单测 287 → **341**（29 套）；e2e 44 → **47** 条全绿。
 
 ### 本批未完成（下一批）
 
-- `examples/terminal.html` 的十字准星 / 价签 / 图例 / 极值 / 会话线 / 标尺手势整体迁移到 `src/shell/*`（目前只在库模块层，示例页仍用自绘实现）；
-- 指标控制器接入示例页（新指标目前可通过库 API / 选择器使用，示例页「指标」面板仍只挂原有 5 个）；
+- `examples/terminal.html` 的十字准星 / 价签 / 图例 / 极值 / 会话线 / 标尺手势整体迁移到 `src/shell/*`（目前只在库模块层，示例页仍用自绘实现；键盘已迁）；
+- 新指标的参数编辑表单 / 模板 UI 尚未挂进示例页（库侧 `createIndicatorSettingsForm` / `createIndicatorPicker` / preset store 已就绪）；
 - Volume Profile、Pivot Points（依赖会话边界，放到时间/日历阶段）；
 - 动态增删副图（`PaneStack` 目前只支持建栈时声明 + 调权重）。
 
