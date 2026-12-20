@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### 示例页画线面板接线（第十批）
+
+- `examples/terminal.html` 的「画线」面板新增「更多工具」分组：库侧 16 个工具全部可选（ray / extended / hline_ray / crossline / channel / fib / fib_ext / ellipse / arrow / text / measure / position）；左侧图标条保持原 4 个快捷入口不变。
+- 画线提示按锚点数给引导（1 点 / 2 下 / 3 下），`setDrawingTool` 用 `requiredPoints()` 计算。
+- 新增 `e2e/drawing-panel.spec.ts`（2 条）。
+
 ## [0.6.0] - 2026-12-20
 
 > 大版本增量（9 个批次）：指标框架与 23 个指标、画线 N 点框架与 16 个工具、图表类型注册表（9 种类型）、

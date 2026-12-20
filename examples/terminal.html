@@ -3026,7 +3026,9 @@
           if (ctx && ctx.closeMenu) ctx.closeMenu();
           this.syncDrawBar();
           this.renderToolbar();
-          this.setHint(next ? '在图上点一下（趋势线 / 区间点两下）' : '已退出画线模式');
+          const need = next ? ICETradingChart.requiredPoints(next) : 0;
+          const guide = need <= 1 ? '在图上点一下' : `在图上点 ${need} 下`;
+          this.setHint(next ? guide : '已退出画线模式');
         }
 
         /** 画线动作：删除选中 / 清空全部（真动作在 drawing 层，页面只是发命令）。 */
@@ -3233,6 +3235,19 @@
             tool('vline', '垂直线') +
             tool('trend', '趋势线') +
             tool('rect', '区间矩形') +
+            '<div class="tb-title">更多工具（库侧 16 个工具）</div>' +
+            tool('ray', '射线（2 点）') +
+            tool('extended', '延长线（2 点）') +
+            tool('hline_ray', '水平射线（1 点）') +
+            tool('crossline', '十字线（1 点）') +
+            tool('channel', '平行通道（3 点）') +
+            tool('fib', '斐波那契回撤（2 点）') +
+            tool('fib_ext', '斐波那契扩展（3 点）') +
+            tool('ellipse', '椭圆（2 点）') +
+            tool('arrow', '箭头（2 点）') +
+            tool('text', '文字（1 点）') +
+            tool('measure', '测量（2 点）') +
+            tool('position', '多空仓位（3 点）') +
             '<div class="tb-title">操作</div>' +
             '<div class="tb-item" data-action="delete"><span class="tb-mark"></span>删除选中</div>' +
             '<div class="tb-item" data-action="clear"><span class="tb-mark"></span>清空全部</div>'
