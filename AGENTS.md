@@ -1334,3 +1334,10 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - `src/touch.ts` 是纯手势识别（不直接碰图表）；第二指 pointerdown 时重置基线；mouse 指针默认忽略。
 - `src/datafeed.ts` 的 `createHistoryPager` 只在 `loadMore` 时向更早翻页；`maxBars` 裁剪保留**最近**的一段；`loadMore` 并发调用直接返回 0。
 - 测试：`tests/engineering.test.ts`（7 条）。
+
+## 示例页 workbench（2026-12-20 第九批起）
+
+- `examples/workbench.html` 是库新能力的集成展示页（多图网格 / 对比 / 布局存取 / CSV+PNG / 预警 / 回放），
+  遵守示例页棘轮：单类 `WorkbenchPage`、字段 → 构造 → 方法、无模块级 function/let、`window.__wb` 供 e2e 读取。
+- `exportChartPNG` 在该页真实浏览器环境下验证了「画布 + 画线 SVG 合成」；单测只覆盖 `serializeDrawingSVG`。
+- 上游 `ScaleType` 扩展（真百分比 / 指数 / 倒置）评估结论：需动 `ice-chart/src/scale` + 轴 + 类型联合并重新构建上游 dist，留待内核批次。

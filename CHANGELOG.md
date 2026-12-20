@@ -24,7 +24,7 @@
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **401**（36 套）；e2e 44 → **49** 条全绿。
+- 单测 287 → **401**（36 套）；e2e 44 → **53** 条全绿。
 
 ### 画线 N 点框架（第三批）
 
@@ -79,6 +79,14 @@
 - **`src/touch.ts`**：`createTouchGestures` — 双指捏合 `onPinch(factor, info)` + 双指平移 `onPan(dx, dy, info)`；第二指落下即建立基线、只统计 touch 指针、抬起重置。
 - **`src/datafeed.ts`**：`TradingDataProvider` 契约（`loadHistory / subscribeBars / subscribeDepth / searchSymbols`）+ `createHistoryPager`（首页 / 翻页去重 / 并发保护 / `maxBars` 裁剪 / 游标推进 / reset）。
 - 新增 `tests/engineering.test.ts`（7 条）。
+
+### 示例页接线：workbench.html（第九批）
+
+- 新增 `examples/workbench.html`（单类 `WorkbenchPage`，符合示例页写法棘轮）：4 图网格（`createChartLayout` + `setPreset('1'|'2'|'4'|'8')`）、
+  `buildCompareSeries` 对比叠加、`captureChartState / applyChartState` + `createLayoutStore` 保存/恢复、`exportChartCSV` / `exportChartPNG`（真实浏览器下含画线 SVG 合成）、
+  `createAlertEngine` 价格穿越触发 + 日志、`createReplayController` 回放（按帧刷新 c1 + 暂停）。
+- 新增 `e2e/workbench.spec.ts`（3 条）；示例冒烟目录驱动自动覆盖新页面（+1 条）。
+- 内核 `ice-chart` 真百分比 / 指数 100 / 倒置轴评估：`ScaleType` 仅 `linear/category/time/log`，新增需在上游 `scale` 工厂 + 轴刻度 + 类型联合三处扩展并跟版 dist；本批未动上游，留待专门的内核批次（或数据归一化方案）。
 
 ### 本批未完成（下一批）
 

@@ -424,7 +424,8 @@ const cross = createCrosshair({
 
 ## 示例页
 
-只有**一个**：`examples/terminal.html` —— 完整交易终端屏，把库的能力一次串起来。
+- `examples/terminal.html` —— 完整交易终端屏，把库的能力一次串起来。
+- `examples/workbench.html` —— 工作台：多图网格（1/2/4/8）、对比叠加、布局保存/恢复、CSV / PNG（含画线层合成）导出、预警触发日志、回放（播放/暂停）。
 
 ```bash
 npm run build && npx http-server . -p 8102 -c-1
