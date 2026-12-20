@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.5] - 2026-12-20
+
+### 新增：实时层 REST 降级（WS 断开后自动走 API，可选）
+
+- `createRealtimeHub` 新增可选 `fallback` 配置：`{ apiUrl, graceMs?, intervalMs?, maxIntervalMs?, maxFailures?, timeoutMs?, headers?, fetch?, onState? }`；不配则行为与以前完全一致；
+  - WS 离开 `open`（connecting / reconnecting / closed，不含初始 idle）超过 `graceMs`（默认 1000ms）仍未连上 → 自动对每条支持 fallback 的订阅轮询 REST，激活即拉一次、之后按 `intervalMs`（默认 2000）轮询；连续失败按 `intervalMs × 2^(n-1)` 退避到 `maxIntervalMs`（默认 15000），达 `maxFailures` 停掉该 key；单次请求 `timeoutMs`（默认 8000）超时、非 2xx、`parse` 抛错都计失败并报 `onError`；
+  - 轮询结果走与 WS 相同的 `apply` + 按帧合并路径（`onData` / `hub.data(key)` 完全一致）；WS 恢复立即停轮询，并（仅本轮降级激活过时）做一次快照回补；`epoch` 守卫丢弃迟到的旧响应；主动 `client.close()` 不降级（已激活的也停），重试耗尽导致的 `closed` 仍走 API；
+  - `hub.fallbackState()` 返回 `{ active, keys, failures, lastError?, reason? } | null`；`fallback.onState` 状态变更回调；
+  - `RealtimeTopic` 新增 `fallback?: { path?, parse?, intervalMs? }`；内置 `createCandleTopic` / `createDepthTopic` / `createPositionTopic` 带默认 REST 约定（`/kline?symbol=&interval=`、`/depth?symbol=`、`/positions`）并支持 `fallback` 覆盖；K 线 `apply` 新增 `{ bars }` 载荷（`CandleStream.load` 合并，`kind: 'load'`），仓位快照支持 `{ positions, replace: true }` 整体替换；
+  - 新导出：`resolveApiUrl`、类型 `RealtimeFallbackOptions / RealtimeFallbackState / RealtimeTopicFallback`；`createRealtimeClient` 的 `onState` detail 新增 `manual`（仅主动 `close()` 为 true）；hub 统一经 `client.on('state' / 'message')` 处理状态与报文（外部注入 client 也能正常收消息与状态）；
+- 测试：新增 `tests/realtime-fallback.test.ts`（13 条）；`verify` 全量 40 套 **432 单测**通过。
+
 ## [0.6.4] - 2026-12-20
 
 ### 性能：1M 根实时 + 缩放渲染提速（内核 0.30.22） + 自动量柱跟随 K 线 `appendData`

@@ -296,6 +296,44 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 > 想接自己的流（成交明细、资金费率、标记价…）：写一个 `{ name, keyOf, subscribe, decode, apply }`
 > 塞进 `topics` 即可 —— 订阅记账、重连重放、按帧合并全是白拿的。示例页的「最新成交」就是这么接的。
 
+### REST 降级（可选）：WS 断开后自动走 API
+
+不配 `fallback` 就是纯 WS，行为完全不变。配了之后，WebSocket 离开 `open` 超过宽限期仍未连上，
+中枢会自动按各 topic 的快照接口轮询 REST，走**同一条 `apply` + 按帧合并**路径写进 store；
+WS 恢复后立即停轮询并做一次快照回补（K 线按 x 去重合并 / 盘口换快照重置 seq / 仓位整体替换）。
+
+```ts
+const hub = createRealtimeHub({
+  clientOptions: { url: 'wss://example.com/ws' },
+  topics: [candleTopic, depthTopic, positionTopic],
+  fallback: {
+    apiUrl: 'https://api.example.com',   // 基地址；或按订阅返回完整 URL 的函数
+    graceMs: 1000,                       // 断开后等多久再切轮询（默认 1000，避免瞬断抖动打 REST）
+    intervalMs: 2000,                    // 轮询间隔（默认 2000；topic 可单独覆盖）
+    maxIntervalMs: 15000,                // 连续失败退避上限（默认 15000）
+    timeoutMs: 8000,                     // 单次请求超时（默认 8000）
+    headers: { Authorization: 'Bearer ...' }, // 可选；也可以是函数
+    // fetch: 自定义请求实现，默认全局 fetch
+    onState: (s) => setFeedMode(s.active ? 'REST 降级' : 'WS'), // { active, keys, failures, lastError?, reason? }
+  },
+  onData: (changes) => { /* 与 WS 完全同一套消费方式 */ },
+});
+```
+
+**内置 topic 的默认 REST 约定**（不满足就传 `fallback: { path, parse, intervalMs }` 覆盖，或直接自己写 `fallback`）：
+
+| topic | 默认请求 | 默认响应形状（`parse` 可换） |
+|---|---|---|
+| `createCandleTopic` | `GET {apiUrl}/kline?symbol=…&interval=…` | `[...]` / `{ bars: [...] }` / `{ data: [...] }`（按 x 去重合并进 store） |
+| `createDepthTopic` | `GET {apiUrl}/depth?symbol=…` | `{ bids, asks, seq }` 或 `{ data: { bids, asks, seq } }`；档位 `{price,size}` 或 `[price,size]`；`seq` 可写 `lastUpdateId` |
+| `createPositionTopic` | `GET {apiUrl}/positions` | `[...]` / `{ positions: [...] }` / `{ data: [...] }`（快照整体替换） |
+
+自定义 topic 同样只要在描述符上加 `fallback: { path(params, { baseUrl }), parse(body, { params, key }), intervalMs? }`；
+`fallback.apiUrl` 传函数时返回完整 URL、忽略 topic 的 `path`。`hub.fallbackState()` 随时取当前降级状态
+（未配置时返回 `null`）。行为细节：WS 重连每失败一次/每轮询一次都有退避与超时，连续失败超 `maxFailures`
+（默认不限）就停掉该 key 等 WS 恢复；迟到的轮询响应会被丢弃（不会覆盖恢复后的新数据）；
+调用方主动 `hub.client.close()` 不触发降级（已激活的也会停），重试耗尽导致的 `closed` 仍走 API。
+
 ## 公开 API
 
 | 导出 | 用途 |
@@ -333,8 +371,9 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `DRAWING_KINDS` | 全部内置工具：hline / vline / trend / ray / extended / hline_ray / crossline / channel / fib / fib_ext / rect / ellipse / arrow / text / measure / position |
 | `createOrderBook(container, options)` | 盘口组件（买卖十档，自带样式与深度条）；`theme` / `setTheme()` 吃终端主题 |
 | `createRealtimeClient(options)` | 一条 WS 连接的生命周期：退避重连 + 抖动、心跳 + 静默看门狗、断线排队、`online` / `offline` 联动；传输可注入（`createSocket`） |
-| `createRealtimeHub(options)` | 多 topic 中枢：订阅记账（**重连自动重放**）、报文分流、**按帧合并**通知（`flush: 'frame'`）；`subscribe` / `unsubscribe` / `keyOf` / `data` / `keys` / `client` |
-| `createCandleTopic` / `createDepthTopic` / `createPositionTopic` | 内置 topic 工厂：应用只给 `subscribe` / `decode`（+ 可选 `unsubscribe` / `limit` / `depth`）。想接别的流就自己写一个 `{ name, keyOf, subscribe, decode, apply }` |
+| `createRealtimeHub(options)` | 多 topic 中枢：订阅记账（**重连自动重放**）、报文分流、**按帧合并**通知（`flush: 'frame'`）；`subscribe` / `unsubscribe` / `keyOf` / `data` / `keys` / `client` / `fallbackState()`。可选 `fallback` 配 REST 降级（`apiUrl` + `graceMs / intervalMs / maxIntervalMs / timeoutMs / headers / fetch / onState`） |
+| `resolveApiUrl(baseUrl, path)` | 拼 API 基地址与路径（自定义 topic 的 `fallback.path` 用；路径已是 http(s) 绝对 URL 时原样返回） |
+| `createCandleTopic` / `createDepthTopic` / `createPositionTopic` | 内置 topic 工厂：应用只给 `subscribe` / `decode`（+ 可选 `unsubscribe` / `limit` / `depth` / `fallback` 覆盖路径、解析与轮询间隔）。想接别的流就自己写一个 `{ name, keyOf, subscribe, decode, apply, fallback? }` |
 | `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |

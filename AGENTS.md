@@ -1173,7 +1173,7 @@ MACD(12,26,9) 要 **33 根**才有第一个柱值（慢线 26 + 信号线 9）�
 | --- | --- | --- |
 | `client.ts` | 一条连接的生命周期：退避重连 + 抖动、心跳 + 静默看门狗、断线排队、`online` / `offline` 联动、可注入传输 | 不认识 K 线 / 盘口 / 仓位，不知道报文长什么样 |
 | `topics.ts` | **合并语义**：同一根 K 线反复推 → 就地改；快照 + 增量 + 序列号对账；仓位 upsert | 不碰网络、不碰图表 |
-| `hub.ts` | 订阅记账（重连即重放）、多 topic 分流、**按帧合并**通知、内置 K 线 / 深度 / 仓位 topic 工厂 | 不知道应用怎么画 |
+| `hub.ts` | 订阅记账（重连即重放）、多 topic 分流、**按帧合并**通知、内置 K 线 / 深度 / 仓位 topic 工厂；可选 **REST 降级**（`fallback.apiUrl`：断线超宽限期自动轮询，WS 恢复停轮询并回补） | 不知道应用怎么画 |
 
 应用侧只需要给三样：**协议**（`subscribe` / `decode`）、**store**（内置三个或自己的）、
 **画出来**。示例页把这套跑成了真的：页面自己扮一个 WebSocket 形状的**网关**
@@ -1203,6 +1203,40 @@ MACD(12,26,9) 要 **33 根**才有第一个柱值（慢线 26 + 信号线 9）�
   **未连接时只记账、入库不发**，`open` 时统一重放。
 - ⚠️ **`offline` 期间不空转**：关连接前先 `unbindSocket()` 再 `close()` —— 否则断开事件是**异步**回来的，
   它会在你清掉重试定时器之后又排一个，于是离线期间一直在重试（这条踩过）。
+
+### REST 降级（fallback，可选；2026-12-20）
+
+WS 断开后自动改走 API 轮询。**不配 `options.fallback` 时行为与以前逐字一致**（纯 WS）。
+- 入口：`createRealtimeHub({ fallback: { apiUrl, graceMs?, intervalMs?, maxIntervalMs?, maxFailures?, timeoutMs?, headers?, fetch?, onState? } })`；
+  `hub.fallbackState()` 返回 `{ active, keys, failures, lastError?, reason? } | null`；`fallback.apiUrl` 可给
+  `(ctx) => url` 返回完整 URL（此时忽略 topic 的 `fallback.path`）。
+- 触发：客户端状态离开 `open`（`connecting / reconnecting / closed`，不含初始 `idle`）后等 `graceMs`（默认 1000）
+  仍未连上 → 激活；激活即对每条**支持 fallback** 的订阅立刻轮询一次，之后按间隔轮询。
+  ⚠️ **主动 `client.close()` 不降级**（已激活的也停）：`client.onState` 的 detail 带 `manual: true`；
+  重试耗尽 / 心跳看门狗导致的 `closed` 没有它 → 仍走 API。
+- 请求与解析：`requestJson` 默认用全局 `fetch`（可注入），`AbortController` + `timeoutMs` 超时，
+  `res.ok === false` 算失败；`topic.fallback.parse` 抛错 / 非 2xx / 超时 / 网络错误都计入连续失败，
+  按 `intervalMs * 2^(failures-1)` 退避到 `maxIntervalMs`，失败达 `maxFailures` 后把该 key 标 `stopped`
+  （`fallbackState().reason = 'stopped'`），WS 恢复时重置。请求 URL 用 `resolveApiUrl(baseUrl, path)` 拼。
+- 内置 topic 默认约定：K 线 `GET {api}/kline?symbol=&interval=` → `[...] | {bars} | {data}` → `CandleStream.load`（按 x 去重合并，
+  `apply` 现在也吃 `{ bars }` 载荷，`kind: 'load'`）；深度 `GET {api}/depth?symbol=` → `{bids,asks,seq|lastUpdateId|lastSeq}`
+  → 归一化成快照消息（档位 object 或 tuple 都认）；仓位 `GET {api}/positions` → `[...] | {positions} | {data}`
+  → `{ positions, replace: true }`（**快照整体替换**：先 `clear()` 再 `apply()`，快照里消失的仓位会被摘掉）。
+  三个工厂都接受 `fallback?: RealtimeTopicFallback`：`path` 给字符串会替换路径、默认 query 仍自动补上；
+  `path` 给函数则原样采用；`parse` 可完全接管响应体。
+- 写回：与 WS 走**同一条 `applyPayload`**（同一个 `stores` / `pending` / `scheduleFlush`），所以按帧合并、
+  `onData` 形状、`hub.data(key)` 全部一致；回补 / 轮询响应都带 `epoch` 守卫：WS 已恢复或再次断线后，
+  迟到的旧响应直接丢弃，不会覆盖新数据。
+- 恢复：`handleClientState('open')` 先 `stopFallback`（清 grace / 轮询定时器、`epoch++`）；**只有本轮降级曾激活**
+  才做一次 `reconcile` 回补（每条支持 fallback 的订阅取一次快照），普通重连不额外打 REST。
+  `stopFallback` 在 `open` 时即使没激活也会清掉挂起的 grace 定时器（瞬断 < graceMs 不降级、也不回补）。
+- 订阅 / 退订：降级激活期间新订阅支持 fallback 的 topic 会立刻加入轮询；退订会停掉该 key 的定时器并从
+  `polling` 删除；`dispose()` 清掉 grace 与全部轮询定时器、解绑 `client.on('state'/'message')`。
+- 注入 client：hub 现在统一通过 `client.on('state')` / `client.on('message')` 处理状态与报文（此前只在自建 client 时
+  包 `onState/onMessage`，外部传入的 client 收不到状态回调）；`clientOptions.onMessage/onState/onError` 仍照旧转发。
+- 门禁：`tests/realtime-fallback.test.ts`（13 条：不配不变 / 断线自动切 API / 恢复停轮询+回补+丢弃迟到响应 /
+  graceMs / 失败退避与 maxFailures / HTTP 错误与解析失败 / 仓位整体替换 / 自定义 topic 与 apiUrl 函数 /
+  自定义 path 字符串补 query / 超时 / 主动 close / 默认全局 fetch / 退订与 dispose）。
 
 ### 深度 topic：快照 + 增量 + 序列号
 

@@ -37,6 +37,89 @@ export interface RealtimeChange<TData = unknown> {
   payload: unknown;
 }
 
+/** 一个 topic 的 REST 降级配置（配了 `createRealtimeHub({ fallback })` 才生效）。 */
+export interface RealtimeTopicFallback<TParams = any> {
+  /**
+   * 相对路径（或完整 URL）。`hub.fallback.apiUrl` 给字符串时拼在它后面；
+   * `apiUrl` 给函数（返回完整 URL）时忽略本字段。内置主题工厂给了默认路径与默认 query，
+   * 这里传字符串会替换路径、query 仍按主题补上；传函数则原样采用其返回值。
+   */
+  path?: string | ((params: TParams, context: { baseUrl: string }) => string);
+  /** 把 REST 响应体转成与 WS 同一条 `apply` 吃的 payload；返回 null/undefined 表示本次忽略。 */
+  parse?: (body: any, context: { params: TParams; key: string }) => any;
+  /** 该 topic 的轮询间隔（ms），覆盖 `fallback.intervalMs`。 */
+  intervalMs?: number;
+}
+
+/** 降级状态快照（`hub.fallbackState()` / `fallback.onState`）。 */
+export interface RealtimeFallbackState {
+  /** 是否正在降级轮询。 */
+  active: boolean;
+  /** 处于降级范围的订阅 key（`topic:key`；含达到 maxFailures 后停掉、等 WS 恢复重置的那几路）。 */
+  keys: string[];
+  /** 连续失败次数（各轮询 key 中的最大值；0 = 正常 / 未激活）。 */
+  failures: number;
+  /** 最近一次错误（恢复或重新激活后清空）。 */
+  lastError?: unknown;
+  /** 最近一次切换原因：`ws-disconnected` / `ws-open` / `stopped` 等。 */
+  reason?: string;
+}
+
+/** REST 降级配置：WS 不可用时自动改走 API（不配就是纯 WS，行为与以前一致）。 */
+export interface RealtimeFallbackOptions {
+  /**
+   * fallback API 基地址（如 `https://api.example.com`）；或按订阅上下文返回**完整**请求 URL 的函数。
+   */
+  apiUrl: string | ((context: { topic: string; key: string; params: any }) => string);
+  /** WS 离开 `open` 后等多久才开始降级（ms），默认 1000：避免瞬断抖动打 REST。 */
+  graceMs?: number;
+  /** 默认轮询间隔（ms），默认 2000；topic 可用自己的 `fallback.intervalMs` 覆盖。 */
+  intervalMs?: number;
+  /** 连续失败时的最大退避（ms），默认 15000；成功后回到正常间隔。 */
+  maxIntervalMs?: number;
+  /** 连续失败达到此次数后停止该 key 的轮询（WS 恢复后重置），默认 Infinity。 */
+  maxFailures?: number;
+  /** 单次请求超时（ms），默认 8000；0 关闭超时。 */
+  timeoutMs?: number;
+  /** 附加请求头（对象或按订阅上下文求值）。 */
+  headers?: Record<string, string> | ((context: { topic: string; key: string; params: any }) => Record<string, string>);
+  /** 请求实现，默认全局 `fetch`（可注入以便单测 / Node / 鉴权签名）。 */
+  fetch?: (url: string, init?: any) => Promise<any>;
+  /** 降级状态变化（激活 / 轮询失败次数变化 / 恢复 WS / 停止）。 */
+  onState?: (state: RealtimeFallbackState) => void;
+}
+
+/** 拼接 API 基地址与路径（路径是绝对 http(s) URL 时原样返回）。 */
+export function resolveApiUrl(baseUrl: string, path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = String(baseUrl || '').replace(/\/+$/, '');
+  const relative = path.startsWith('/') ? path : `/${path}`;
+  return `${base}${relative}`;
+}
+
+function appendQuery(url: string, query: string): string {
+  if (!query) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}${query}`;
+}
+
+function encodeQuery(params: Record<string, any>, keys: string[]): string {
+  return keys
+    .filter((key) => params && params[key] !== undefined && params[key] !== null && params[key] !== '')
+    .map((key) => `${encodeURIComponent(key)}=${encodeURIComponent(String(params[key]))}`)
+    .join('&');
+}
+
+function normalizeDepthLevels(input: any): Array<{ price: number; size: number }> {
+  if (!Array.isArray(input)) return [];
+  const out: Array<{ price: number; size: number }> = [];
+  for (const level of input) {
+    const price = Number(Array.isArray(level) ? level[0] : level && level.price);
+    const size = Number(Array.isArray(level) ? level[1] : level && level.size);
+    if (isFinite(price) && isFinite(size)) out.push({ price, size });
+  }
+  return out;
+}
+
 export interface RealtimeTopic<TParams = any, TData = any> {
   /** topic 名（'kline' / 'depth' / 'positions' …）。 */
   name: string;
@@ -56,6 +139,8 @@ export interface RealtimeTopic<TParams = any, TData = any> {
   initial?(): TData;
   /** 把 payload 并进 store，返回新的 store 与这次变更的类型。 */
   apply(store: TData | undefined, payload: any, context: { key: string; params: TParams }): { data: TData; kind: string };
+  /** REST 降级：怎么取快照、怎么解析（不给则该 topic 不参与降级）。 */
+  fallback?: RealtimeTopicFallback<TParams>;
 }
 
 export interface RealtimeHubOptions {
@@ -74,8 +159,14 @@ export interface RealtimeHubOptions {
   onData?: (changes: RealtimeChange[]) => void;
   /** 连接状态变化（转发客户端状态 + 中枢自己的重订阅动作）。 */
   onState?: (state: RealtimeState, detail: { attempt: number; retryInMs?: number; resubscribed?: number }) => void;
-  /** 出错（连接、发送、解码）。 */
+  /** 出错（连接、发送、解码、降级请求）。 */
   onError?: (error: unknown) => void;
+  /**
+   * **REST 降级（可选）**：WebSocket 断开超过宽限期后，按 topic 的 `fallback` 配置自动改走 API 轮询，
+   * 每条订阅按间隔取快照并走同一条 `apply` 路径写进 store / 按帧通知；WS 恢复后停止轮询并做一次回补。
+   * 不配置时行为与以前完全一致（纯 WS）。
+   */
+  fallback?: RealtimeFallbackOptions;
   debug?: (event: string, detail?: unknown) => void;
 }
 
@@ -99,13 +190,18 @@ export interface RealtimeHub {
   readonly client: RealtimeClient;
   /** 手动触发一次通知（一般不用：flush 会自动跑）。 */
   flush(): void;
+  /** 当前降级状态（未配置 `fallback` 时返回 null）。 */
+  fallbackState(): RealtimeFallbackState | null;
   dispose(): void;
 }
 
 interface Subscription {
   topic: RealtimeTopic;
   params: unknown;
+  /** 完整 key：`topic:localKey`。 */
   key: string;
+  /** topic 内 key（`topic.keyOf(params)`）。 */
+  localKey: string;
 }
 
 /**
@@ -130,16 +226,9 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
       ...(options.clientOptions as RealtimeClientOptions),
       onState: (state, detail) => {
         options.clientOptions?.onState?.(state, detail);
-        if (state === 'open') {
-          const resubscribed = resubscribeAll();
-          options.onState?.(state, { ...detail, resubscribed });
-          return;
-        }
-        options.onState?.(state, detail);
       },
       onMessage: (message) => {
         options.clientOptions?.onMessage?.(message);
-        handleMessage(message);
       },
       onError: (error) => {
         options.clientOptions?.onError?.(error);
@@ -156,6 +245,123 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
   let frameHandle: any = null;
   let timerHandle: any = null;
   let disposed = false;
+
+  // ------------------------------------------------------------ REST 降级（可选）
+  const fallbackOptions = options.fallback;
+  const fallbackCfg = fallbackOptions
+    ? {
+        apiUrl: fallbackOptions.apiUrl,
+        graceMs: Math.max(0, fallbackOptions.graceMs ?? 1000),
+        intervalMs: Math.max(1, fallbackOptions.intervalMs ?? 2000),
+        maxIntervalMs: Math.max(1, fallbackOptions.maxIntervalMs ?? 15000),
+        maxFailures: fallbackOptions.maxFailures ?? Number.POSITIVE_INFINITY,
+        timeoutMs: Math.max(0, fallbackOptions.timeoutMs ?? 8000),
+        headers: fallbackOptions.headers,
+        fetch:
+          fallbackOptions.fetch ||
+          ((globalThis as any).fetch ? (globalThis as any).fetch.bind(globalThis) : undefined),
+        onState: fallbackOptions.onState,
+      }
+    : null;
+  interface PollState {
+    timer: any;
+    failures: number;
+    inFlight: boolean;
+    stopped: boolean;
+  }
+  const polling = new Map<string, PollState>();
+  let fallbackActive = false;
+  let fallbackGraceTimer: any = null;
+  let fallbackEpoch = 0;
+  let fallbackReason: string | undefined;
+  let fallbackLastError: unknown;
+  let lastFallbackEmit = '';
+
+  function fallbackSnapshot(): RealtimeFallbackState | null {
+    if (!fallbackCfg) return null;
+    let failures = 0;
+    for (const st of polling.values()) if (st.failures > failures) failures = st.failures;
+    return {
+      active: fallbackActive,
+      keys: Array.from(polling.keys()),
+      failures,
+      ...(fallbackLastError !== undefined ? { lastError: fallbackLastError } : {}),
+      ...(fallbackReason !== undefined ? { reason: fallbackReason } : {}),
+    };
+  }
+
+  function emitFallbackState(): void {
+    if (!fallbackCfg || !fallbackCfg.onState) return;
+    const snap = fallbackSnapshot()!;
+    const signature = `${snap.active}|${snap.keys.join(',')}|${snap.failures}|${fallbackLastError !== undefined ? String(fallbackLastError) : ''}|${snap.reason || ''}`;
+    if (signature === lastFallbackEmit) return;
+    lastFallbackEmit = signature;
+    try {
+      fallbackCfg.onState(snap);
+    } catch (error) {
+      options.onError?.(error);
+    }
+  }
+
+  function intervalFor(entry: Subscription): number {
+    const own = Number(entry.topic.fallback?.intervalMs);
+    return isFinite(own) && own > 0 ? own : fallbackCfg!.intervalMs;
+  }
+
+  function fallbackUrl(entry: Subscription): string {
+    const cfg = fallbackCfg!;
+    const context = { topic: entry.topic.name, key: entry.localKey, params: entry.params };
+    if (typeof cfg.apiUrl === 'function') return String(cfg.apiUrl(context));
+    const base = String(cfg.apiUrl);
+    const fb = entry.topic.fallback;
+    const path = typeof fb?.path === 'function' ? fb.path(entry.params, { baseUrl: base }) : fb?.path;
+    if (path === undefined || path === null || path === '') {
+      throw new Error(`[ice-trading-chart] topic ${entry.topic.name} 没有配置 fallback.path`);
+    }
+    return resolveApiUrl(base, String(path));
+  }
+
+  function requestJson(url: string, entry: Subscription): Promise<any> {
+    const cfg = fallbackCfg!;
+    if (!cfg.fetch) {
+      return Promise.reject(new Error('[ice-trading-chart] 当前环境没有 fetch，请通过 fallback.fetch 注入请求实现'));
+    }
+    const context = { topic: entry.topic.name, key: entry.localKey, params: entry.params };
+    const headers = typeof cfg.headers === 'function' ? cfg.headers(context) : cfg.headers;
+    const controller: any = typeof AbortController === 'function' ? new AbortController() : null;
+    let timeoutTimer: any = null;
+    const request = Promise.resolve().then(() =>
+      cfg.fetch!(url, { headers, signal: controller ? controller.signal : undefined })
+    );
+    const timeout =
+      cfg.timeoutMs > 0
+        ? new Promise((_, reject) => {
+            timeoutTimer = setTimeout(() => {
+              try {
+                controller?.abort();
+              } catch {
+                /* ignore */
+              }
+              reject(new Error(`[ice-trading-chart] fallback 请求超时（${cfg.timeoutMs}ms）：${url}`));
+            }, cfg.timeoutMs);
+          })
+        : null;
+    const raced = timeout ? Promise.race([request, timeout]) : request;
+    return raced.then(
+      async (res: any) => {
+        if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+        if (res && res.ok === false) {
+          throw new Error(`[ice-trading-chart] fallback 请求失败（HTTP ${res.status ?? '?'}）：${url}`);
+        }
+        if (res && typeof res.json === 'function') return await res.json();
+        return res;
+      },
+      (error: unknown) => {
+        if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+        throw error;
+      }
+    );
+  }
 
   const notify = () => {
     frameHandle = null;
@@ -204,6 +410,18 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
     return count;
   }
 
+  /** WS 与降级共用：把一条 payload 并进 store、记 pending、排一次刷新。 */
+  function applyPayload(topic: RealtimeTopic, fullKey: string, localKey: string, params: unknown, payload: unknown): void {
+    try {
+      const result = topic.apply(stores.get(fullKey), payload, { key: localKey, params });
+      stores.set(fullKey, result.data);
+      pending.set(fullKey, { topic: topic.name, key: localKey, params, data: result.data, kind: result.kind, payload });
+      scheduleFlush();
+    } catch (error) {
+      options.onError?.(error);
+    }
+  }
+
   function handleMessage(message: unknown) {
     for (const topic of topics.values()) {
       let decoded: { key: string; payload: any } | null = null;
@@ -218,24 +436,228 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
       const entry = subscriptions.get(fullKey);
       // 没订阅过的 key 直接丢：多路复用连接上常收到别人的频道
       if (!entry) continue;
-      try {
-        const result = topic.apply(stores.get(fullKey), decoded.payload, { key: decoded.key, params: entry.params });
-        stores.set(fullKey, result.data);
-        pending.set(fullKey, {
-          topic: topic.name,
-          key: decoded.key,
-          params: entry.params,
-          data: result.data,
-          kind: result.kind,
-          payload: decoded.payload,
-        });
-      } catch (error) {
-        options.onError?.(error);
-        continue;
+      applyPayload(topic, fullKey, decoded.key, entry.params, decoded.payload);
+    }
+  }
+
+  function clearPollTimer(st: PollState): void {
+    if (st && st.timer !== null) {
+      clearTimeout(st.timer);
+      st.timer = null;
+    }
+  }
+
+  function stopPollingKey(fullKey: string, emit = true): void {
+    const st = polling.get(fullKey);
+    if (!st) return;
+    clearPollTimer(st);
+    polling.delete(fullKey);
+    if (emit) emitFallbackState();
+  }
+
+  function stopFallback(reason: string): boolean {
+    const wasActive = fallbackActive;
+    if (fallbackGraceTimer !== null) {
+      clearTimeout(fallbackGraceTimer);
+      fallbackGraceTimer = null;
+    }
+    for (const key of Array.from(polling.keys())) stopPollingKey(key, false);
+    polling.clear();
+    fallbackActive = false;
+    fallbackEpoch += 1;
+    if (fallbackCfg) {
+      fallbackReason = reason;
+      if (wasActive) {
+        fallbackLastError = undefined;
+        emitFallbackState();
+        options.debug?.('fallback-stop', { reason });
       }
     }
-    scheduleFlush();
+    return wasActive;
   }
+
+  function schedulePoll(fullKey: string, delay: number): void {
+    const st = polling.get(fullKey);
+    if (!st || st.stopped || !fallbackCfg || !fallbackActive || disposed) return;
+    clearPollTimer(st);
+    st.timer = setTimeout(() => {
+      st.timer = null;
+      pollOnce(fullKey);
+    }, delay);
+  }
+
+  function scheduleFailure(fullKey: string): void {
+    const entry = subscriptions.get(fullKey);
+    const st = polling.get(fullKey);
+    if (!entry || !st || !fallbackCfg) return;
+    if (st.failures >= fallbackCfg.maxFailures) {
+      // 达到失败上限：停掉这一路（WS 恢复后重置；再次进入降级会重新拉起）
+      clearPollTimer(st);
+      st.stopped = true;
+      fallbackReason = 'stopped';
+      emitFallbackState();
+      options.debug?.('fallback-stopped', { key: fullKey, failures: st.failures });
+      return;
+    }
+    emitFallbackState();
+    const delay = Math.min(fallbackCfg.maxIntervalMs, intervalFor(entry) * Math.pow(2, Math.max(0, st.failures - 1)));
+    schedulePoll(fullKey, delay);
+  }
+
+  function pollOnce(fullKey: string): void {
+    const entry = subscriptions.get(fullKey);
+    const st = polling.get(fullKey);
+    if (!entry || !st || st.stopped || !fallbackCfg || !fallbackActive || disposed) return;
+    const topicFallback = entry.topic.fallback;
+    if (!topicFallback) return;
+    let url: string;
+    try {
+      url = fallbackUrl(entry);
+    } catch (error) {
+      st.failures += 1;
+      fallbackLastError = error;
+      options.onError?.(error);
+      scheduleFailure(fullKey);
+      return;
+    }
+    const epoch = fallbackEpoch;
+    st.inFlight = true;
+    requestJson(url, entry).then(
+      (body) => {
+        st.inFlight = false;
+        if (disposed || !fallbackActive || epoch !== fallbackEpoch) return;
+        const current = subscriptions.get(fullKey);
+        if (!current || polling.get(fullKey) !== st) return;
+        let payload: any;
+        try {
+          payload = topicFallback.parse ? topicFallback.parse(body, { params: current.params, key: current.localKey }) : body;
+        } catch (error) {
+          st.failures += 1;
+          fallbackLastError = error;
+          options.onError?.(error);
+          scheduleFailure(fullKey);
+          return;
+        }
+        if (payload !== null && payload !== undefined) {
+          applyPayload(current.topic, fullKey, current.localKey, current.params, payload);
+        }
+        const hadFailures = st.failures > 0;
+        st.failures = 0;
+        fallbackLastError = undefined;
+        if (hadFailures) emitFallbackState();
+        schedulePoll(fullKey, intervalFor(current));
+      },
+      (error) => {
+        st.inFlight = false;
+        if (disposed || !fallbackActive || epoch !== fallbackEpoch) return;
+        if (polling.get(fullKey) === st) st.failures += 1;
+        fallbackLastError = error;
+        options.onError?.(error);
+        scheduleFailure(fullKey);
+      }
+    );
+  }
+
+  function activateFallback(reason: string): void {
+    if (!fallbackCfg || fallbackActive || disposed) return;
+    fallbackActive = true;
+    fallbackEpoch += 1;
+    fallbackReason = reason;
+    fallbackLastError = undefined;
+    const supported: Subscription[] = [];
+    for (const entry of subscriptions.values()) {
+      if (!entry.topic.fallback) continue;
+      supported.push(entry);
+      if (!polling.has(entry.key)) polling.set(entry.key, { timer: null, failures: 0, inFlight: false, stopped: false });
+    }
+    options.debug?.('fallback-start', { reason, keys: Array.from(polling.keys()) });
+    emitFallbackState();
+    for (const entry of supported) pollOnce(entry.key);
+  }
+
+  /** WS 恢复后的回补：对每条支持降级的订阅取一次快照（token 防止被下一轮状态变化串写）。 */
+  function reconcileEntry(entry: Subscription, token: number): void {
+    if (disposed || !fallbackCfg || !entry.topic.fallback) return;
+    let url: string;
+    try {
+      url = fallbackUrl(entry);
+    } catch (error) {
+      options.onError?.(error);
+      return;
+    }
+    requestJson(url, entry).then(
+      (body) => {
+        if (disposed || token !== fallbackEpoch) return;
+        const current = subscriptions.get(entry.key);
+        if (!current || !current.topic.fallback) return;
+        let payload: any;
+        try {
+          payload = current.topic.fallback.parse
+            ? current.topic.fallback.parse(body, { params: current.params, key: current.localKey })
+            : body;
+        } catch (error) {
+          options.onError?.(error);
+          return;
+        }
+        if (payload === null || payload === undefined) return;
+        applyPayload(current.topic, current.key, current.localKey, current.params, payload);
+      },
+      (error) => {
+        if (!disposed && token === fallbackEpoch) options.onError?.(error);
+      }
+    );
+  }
+
+  function handleFallbackState(state: RealtimeState, reason?: string, manual = false): void {
+    if (!fallbackCfg || disposed) return;
+    if (state === 'open') {
+      const wasActive = stopFallback('ws-open');
+      if (wasActive) {
+        const token = fallbackEpoch;
+        for (const entry of subscriptions.values()) {
+          if (entry.topic.fallback) reconcileEntry(entry, token);
+        }
+      }
+      return;
+    }
+    // 调用方主动 close()：不再降级（已激活的也一并停掉）；重试耗尽 / 看门狗导致的 closed 仍降级
+    if (manual) {
+      stopFallback('manual-close');
+      return;
+    }
+    if (state === 'idle' || fallbackActive) return;
+    if (fallbackGraceTimer !== null) return;
+    if (fallbackCfg.graceMs <= 0) {
+      activateFallback(reason || 'ws-disconnected');
+      return;
+    }
+    fallbackGraceTimer = setTimeout(() => {
+      fallbackGraceTimer = null;
+      if (disposed || !fallbackCfg || fallbackActive) return;
+      if (client.state() !== 'open') activateFallback(reason || 'ws-disconnected');
+    }, fallbackCfg.graceMs);
+  }
+
+  function handleClientState(payload: any): void {
+    const state: RealtimeState = (payload && payload.state) || payload;
+    const detail = {
+      attempt: payload && payload.attempt !== undefined ? payload.attempt : client.attempts(),
+      retryInMs: payload && payload.retryInMs,
+      reason: payload && payload.reason,
+      manual: !!(payload && payload.manual),
+    };
+    if (state === 'open') {
+      const resubscribed = resubscribeAll();
+      options.onState?.(state, { ...detail, resubscribed });
+      handleFallbackState('open');
+      return;
+    }
+    options.onState?.(state, detail);
+    handleFallbackState(state, detail.reason, detail.manual);
+  }
+
+  const offState = client.on('state', (payload) => handleClientState(payload));
+  const offMessage = client.on('message', (message) => handleMessage(message));
 
   return {
     client,
@@ -253,11 +675,20 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
         return null;
       }
       if (!subscriptions.has(fullKey)) {
-        subscriptions.set(fullKey, { topic, params, key: fullKey });
+        subscriptions.set(fullKey, { topic, params, key: fullKey, localKey: topic.keyOf(params) });
         if (stores.get(fullKey) === undefined && topic.initial) stores.set(fullKey, topic.initial());
         // 已连接就立刻发；没连上就**不**在这里发 —— 连接打开时统一重放（`resubscribeAll`），
         // 否则「队列补发 + 打开重放」会把同一条订阅发两遍（实测）
         if (client.state() === 'open') client.send(topic.subscribe(params));
+        if (fallbackCfg && topic.fallback) {
+          if (fallbackActive) {
+            polling.set(fullKey, { timer: null, failures: 0, inFlight: false, stopped: false });
+            emitFallbackState();
+            pollOnce(fullKey);
+          } else if (client.state() !== 'open' && client.state() !== 'idle') {
+            handleFallbackState(client.state(), 'ws-disconnected');
+          }
+        }
       }
       return fullKey;
     },
@@ -268,20 +699,29 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
       if (!entry) return;
       subscriptions.delete(fullKey);
       stores.delete(fullKey);
+      pending.delete(fullKey);
+      stopPollingKey(fullKey);
       if (entry.topic.unsubscribe) client.send(entry.topic.unsubscribe(entry.params));
     },
     data: <TData>(key: string) => stores.get(key) as TData | undefined,
     keys: () => Array.from(subscriptions.keys()),
     flush: notify,
+    fallbackState: () => fallbackSnapshot(),
     dispose: () => {
       disposed = true;
       if (frameHandle !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameHandle);
       if (timerHandle !== null) clearTimeout(timerHandle);
+      if (fallbackGraceTimer !== null) clearTimeout(fallbackGraceTimer);
+      for (const st of polling.values()) clearPollTimer(st);
+      polling.clear();
+      fallbackGraceTimer = null;
       frameHandle = null;
       timerHandle = null;
       subscriptions.clear();
       stores.clear();
       pending.clear();
+      offState();
+      offMessage();
       client.dispose();
     },
   };
@@ -309,6 +749,8 @@ export interface CandleTopicOptions {
   decode: (message: unknown) => { key: string; bar: CandleDatum; closed?: boolean } | null;
   /** 内存里最多留多少根，默认 20000。 */
   limit?: number;
+  /** REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/kline?symbol=&interval=`，默认解析 `[...]` / `{ bars }` / `{ data }`。 */
+  fallback?: RealtimeTopicFallback<CandleTopicParams>;
 }
 
 /** K 线 topic：store 是 `CandleStream`（就地改 / 收盘 / 追新 / 乱序丢弃都在它里面）。 */
@@ -317,6 +759,25 @@ export function createCandleTopic(
 ): RealtimeTopic<CandleTopicParams, CandleStream> {
   const name = options.name || 'kline';
   const keyOf = options.keyOf || ((params: CandleTopicParams) => `${params.symbol}:${params.interval}`);
+  const customFallback = options.fallback;
+  const fallback: RealtimeTopicFallback<CandleTopicParams> = {
+    path: (params, context) => {
+      const raw = customFallback?.path;
+      if (typeof raw === 'function') return raw(params, context);
+      const url = resolveApiUrl(context.baseUrl, raw !== undefined ? String(raw) : '/kline');
+      return appendQuery(url, encodeQuery(params as any, ['symbol', 'interval']));
+    },
+    parse: (body, context) => {
+      if (customFallback?.parse) return customFallback.parse(body, context);
+      const data = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+      const list = Array.isArray(body) ? body : Array.isArray(data?.bars) ? data.bars : Array.isArray(data?.data) ? data.data : null;
+      if (!list) {
+        throw new Error('[ice-trading-chart] fallback kline 响应不是 K 线数组（期望 [...] / { bars: [...] } / { data: [...] }）');
+      }
+      return { bars: list };
+    },
+    ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+  };
   return {
     name,
     keyOf,
@@ -329,9 +790,15 @@ export function createCandleTopic(
     },
     apply: (stream, payload) => {
       const data = stream || createCandleStream({ limit: options.limit });
+      // REST 降级快照：按 x 去重合并（`load` 与 WS 的逐根 `apply` 同一份 store）
+      if (payload && Array.isArray(payload.bars)) {
+        data.load(payload.bars);
+        return { data, kind: 'load' };
+      }
       const event = data.apply(payload.bar, payload.closed === true);
       return { data, kind: event.type };
     },
+    fallback,
   };
 }
 
@@ -349,12 +816,48 @@ export interface DepthTopicOptions {
   decode: (message: unknown) => { key: string; message: any } | null;
   /** 每侧留多少档，默认 50。 */
   depth?: number;
+  /** REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/depth?symbol=`，默认解析 `{ bids, asks, seq }`。 */
+  fallback?: RealtimeTopicFallback<DepthTopicParams>;
 }
 
 /** 深度 topic：store 是 `DepthStore`（快照 + 增量 + 序列号对账，跳号报 `resync`）。 */
 export function createDepthTopic(options: DepthTopicOptions): RealtimeTopic<DepthTopicParams, DepthStore> {
   const name = options.name || 'depth';
   const keyOf = options.keyOf || ((params: DepthTopicParams) => params.symbol);
+  const customFallback = options.fallback;
+  const fallback: RealtimeTopicFallback<DepthTopicParams> = {
+    path: (params, context) => {
+      const raw = customFallback?.path;
+      if (typeof raw === 'function') return raw(params, context);
+      const url = resolveApiUrl(context.baseUrl, raw !== undefined ? String(raw) : '/depth');
+      return appendQuery(url, encodeQuery(params as any, ['symbol']));
+    },
+    parse: (body, context) => {
+      if (customFallback?.parse) return customFallback.parse(body, context);
+      const src =
+        body && typeof body === 'object' && (body as any).data && typeof (body as any).data === 'object' && !Array.isArray((body as any).data)
+          ? (body as any).data
+          : body;
+      if (!src || typeof src !== 'object') {
+        throw new Error('[ice-trading-chart] fallback depth 响应必须是对象（期望 { bids, asks, seq }）');
+      }
+      const bidsRaw = (src as any).bids;
+      const asksRaw = (src as any).asks;
+      if (!Array.isArray(bidsRaw) && !Array.isArray(asksRaw)) {
+        throw new Error('[ice-trading-chart] fallback depth 响应缺少 bids / asks');
+      }
+      const seqRaw = (src as any).seq ?? (src as any).lastUpdateId ?? (src as any).lastSeq ?? 0;
+      const seq = Number(seqRaw);
+      if (!isFinite(seq)) throw new Error('[ice-trading-chart] fallback depth 响应的 seq 不是有效数字');
+      return {
+        type: 'snapshot',
+        seq,
+        bids: normalizeDepthLevels(bidsRaw),
+        asks: normalizeDepthLevels(asksRaw),
+      };
+    },
+    ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+  };
   return {
     name,
     keyOf,
@@ -370,6 +873,7 @@ export function createDepthTopic(options: DepthTopicOptions): RealtimeTopic<Dept
       const event = data.apply(payload);
       return { data, kind: event.type };
     },
+    fallback,
   };
 }
 
@@ -381,12 +885,38 @@ export interface PositionTopicOptions {
   unsubscribe?: (params: unknown) => unknown;
   /** 报文 → `{ key, positions }`。 */
   decode: (message: unknown) => { key: string; positions: any } | null;
+  /** REST 降级配置（hub 配了 `fallback.apiUrl` 才生效）；默认路径 `/positions`，默认解析 `[...]` / `{ positions }` / `{ data }`（整体替换）。 */
+  fallback?: RealtimeTopicFallback<unknown>;
 }
 
 /** 仓位 topic：store 是 `PositionStore`（按 symbol + 方向 upsert，size<=0 摘掉）。 */
 export function createPositionTopic(options: PositionTopicOptions): RealtimeTopic<unknown, PositionStore> {
   const name = options.name || 'positions';
   const keyOf = options.keyOf || (() => 'account');
+  const customFallback = options.fallback;
+  const fallback: RealtimeTopicFallback<unknown> = {
+    path: (params, context) => {
+      const raw = customFallback?.path;
+      if (typeof raw === 'function') return raw(params, context);
+      return resolveApiUrl(context.baseUrl, raw !== undefined ? String(raw) : '/positions');
+    },
+    parse: (body, context) => {
+      if (customFallback?.parse) return customFallback.parse(body, context);
+      const list = Array.isArray(body)
+        ? body
+        : Array.isArray((body as any)?.positions)
+          ? (body as any).positions
+          : Array.isArray((body as any)?.data)
+            ? (body as any).data
+            : null;
+      if (!list) {
+        throw new Error('[ice-trading-chart] fallback positions 响应不是数组（期望 [...] / { positions: [...] } / { data: [...] }）');
+      }
+      // REST 轮询拿到的是全量快照：整体替换（WS 增量里平掉的仓位在快照里消失）
+      return { positions: list, replace: true };
+    },
+    ...(customFallback?.intervalMs !== undefined ? { intervalMs: customFallback.intervalMs } : {}),
+  };
   return {
     name,
     keyOf,
@@ -399,8 +929,14 @@ export function createPositionTopic(options: PositionTopicOptions): RealtimeTopi
     },
     apply: (store, payload) => {
       const data = store || createPositionStore();
+      if (payload && typeof payload === 'object' && !Array.isArray(payload) && (payload as any).replace === true) {
+        data.clear();
+        data.apply(Array.isArray((payload as any).positions) ? (payload as any).positions : []);
+        return { data, kind: 'positions' };
+      }
       data.apply(payload);
       return { data, kind: 'positions' };
     },
+    fallback,
   };
 }

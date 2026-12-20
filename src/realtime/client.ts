@@ -77,7 +77,11 @@ export interface RealtimeClientOptions {
   encode?: (value: unknown) => string;
   decode?: (raw: any) => unknown;
   /** 状态变化（含重连倒计时里的 `retryIn`）。 */
-  onState?: (state: RealtimeState, detail: { attempt: number; retryInMs?: number; reason?: string }) => void;
+  /**
+   * 状态变化（含重连倒计时里的 `retryIn`）。`manual` 只在调用方主动 `close()` 时为 true
+   * （上限重试耗尽 / 心跳看门狗走出来的 `closed` 不带它）。
+   */
+  onState?: (state: RealtimeState, detail: { attempt: number; retryInMs?: number; reason?: string; manual?: boolean }) => void;
   /** 收到一条（已解码的）消息。 */
   onMessage?: (message: unknown) => void;
   /** 出错（连接失败 / 发送失败）；不影响重连。 */
@@ -170,9 +174,9 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
     }
   };
 
-  const setState = (next: RealtimeState, detail: { reason?: string; retryInMs?: number } = {}) => {
+  const setState = (next: RealtimeState, detail: { reason?: string; retryInMs?: number; manual?: boolean } = {}) => {
     state = next;
-    const payload = { attempt, reason: detail.reason, retryInMs: detail.retryInMs };
+    const payload = { attempt, reason: detail.reason, retryInMs: detail.retryInMs, manual: detail.manual === true };
     options.onState?.(next, payload);
     emit('state', { state: next, ...payload });
     options.debug?.('state', { state: next, ...payload });
@@ -389,7 +393,7 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
           /* ignore */
         }
       }
-      setState('closed', { reason });
+      setState('closed', { reason, manual: true });
     },
     send,
     on: (event, listener) => {

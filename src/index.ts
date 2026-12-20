@@ -70,7 +70,13 @@ export type {
   PositionDatum,
   PositionStore,
 } from './realtime/topics';
-export { createCandleTopic, createDepthTopic, createPositionTopic, createRealtimeHub } from './realtime/hub';
+export {
+  createCandleTopic,
+  createDepthTopic,
+  createPositionTopic,
+  createRealtimeHub,
+  resolveApiUrl,
+} from './realtime/hub';
 export type {
   CandleTopicOptions,
   CandleTopicParams,
@@ -78,9 +84,12 @@ export type {
   DepthTopicParams,
   PositionTopicOptions,
   RealtimeChange,
+  RealtimeFallbackOptions,
+  RealtimeFallbackState,
   RealtimeHub,
   RealtimeHubOptions,
   RealtimeTopic,
+  RealtimeTopicFallback,
 } from './realtime/hub';
 export {
   BOLL_INDICATOR,
