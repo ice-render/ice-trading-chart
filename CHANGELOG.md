@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### 外壳组件迁移：最新价线 + 右轴价签（终端示例页）
+
+- `createPriceLine` 增 `lineClassName` / `tagClassName` 选项与 `lineElement / tagElement` 句柄（旧外壳传 `lastline` / `tag last` 复用原样式；宿主拿 tag 节点做准星避让）；
+- `examples/terminal.html` 删掉自绘的 `paintLastPrice`（坐标计算）与 `.lastline / .tag.last` 节点，改用 `createPriceLine` 挂 chrome 覆盖层：涨跌配色、出视野钉边、两位小数价签由组件负责；准星价签碰撞隐藏仍由页面 `paintPointer` 操作 `chrome.ltag`（即组件的 tagElement）；
+- 仍自绘：十字准星（深度耦合磁吸/读数/时间签）、叠加图例（`.pane-title.legend .item` 样式耦合）、标尺手势（光标/hint 状态机）。
+
 ### 外壳组件迁移：会话分隔线 / 窗口极值标记（终端示例页）
 
 - `src/shell/sessionLines.ts` 增 `className` 选项（旧外壳传 `session-layer` 复用原样式），分隔线改用 `border-left` 1px；覆盖层 `overflow: visible` 以贯穿整摞 pane；

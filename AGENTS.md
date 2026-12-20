@@ -1362,3 +1362,8 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - 未迁：十字准星、最新价线、叠加图例、标尺手势 —— 终端页 e2e 直接依赖 `.hline/.vline/.tag.price/.tag.last/.lastline/.pane-title.legend .item` 及内部状态机；迁移时需要给这些组件加 class 覆盖选项并重排避让/磁吸/读数逻辑，作为独立批次。
 - 会话分隔线的 keys 由终端闭包给（`visibleRange()` + `poolSlice`），组件只负责分组 / 定位 / 清理；极值标记 rows 同理。
 - 内核 `ice-chart` 0.30.21：`TransformScale.ticks` 用 1/2/2.5/5 细梯子（否则百分比跨度窄时只剩 2~3 个刻度，e2e 偶发 `labels.length > 3` 失败）。
+
+## 外壳组件迁移进度（续：priceLine）
+
+- 已迁：`createChartKeyboard`、`createSessionLines`、`createExtremaMarkers`、`createPriceLine`（本批：terminal 删 `paintLastPrice` 与 `.lastline/.tag.last` 节点，挂 chrome 层，`lineClassName:'lastline'`、`tagClassName:'tag last'`；`chrome.ltag = priceLineView.tagElement` 供准星避让）。
+- 未迁：十字准星（`.hline/.vline/.tag.price/.tag.time` 与磁吸/读数/碰撞）、叠加图例（`.pane-title.legend .item`）、标尺手势（`onAxisDrag*` + cursor/hint 状态机）。

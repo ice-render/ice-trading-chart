@@ -1293,6 +1293,8 @@
         /** 外壳组件（库侧 src/shell）：会话分隔线与窗口极值标记。 */
         sessionLinesView = null;
         extremaView = null;
+        /** 最新价线 + 右轴价签（库侧 createPriceLine；准星价签避让仍由页面处理）。 */
+        priceLineView = null;
         /**
          * 自定义面板的内容（名字 → 面板元素）。
          *
@@ -2366,9 +2368,7 @@
             '<div class="watermark">SYN/USDT</div>' +
             '<div class="hline"></div>' +
             '<div class="vline"></div>' +
-            '<div class="lastline"></div>' +
             '<div class="tag price">-</div>' +
-            '<div class="tag last">-</div>' +
             '<div class="tag time">-</div>' +
             '';
           document.getElementById('panes').appendChild(layer);
@@ -2386,13 +2386,27 @@
             watermark: layer.querySelector('.watermark'),
             hline: layer.querySelector('.hline'),
             vline: layer.querySelector('.vline'),
-            lastline: layer.querySelector('.lastline'),
             ptag: layer.querySelector('.tag.price'),
-            ltag: layer.querySelector('.tag.last'),
             xtag: layer.querySelector('.tag.time'),
           };
           // 会话分隔线 / 窗口极值标记改走库侧外壳组件（挂进 chrome 覆盖层，坐标同源）
           const mainChart = () => (this.stack ? this.stack.chartOf('price') : null);
+          this.priceLineView = ICETradingChart.createPriceLine({
+            chart: mainChart,
+            parent: layer,
+            precision: TerminalPage.PRICE_PRECISION,
+            upColor: () => this.upColor,
+            downColor: () => this.downColor,
+            lineClassName: 'lastline',
+            tagClassName: 'tag last',
+            getLast: () => {
+              const last = this.candles[this.candles.length - 1];
+              if (!last) return null;
+              return { price: last.c, rising: last.c >= last.o };
+            },
+          });
+          // 准星价签避让代码（paintPointer）直接操作这个价签节点
+          this.chrome.ltag = this.priceLineView.tagElement;
           this.sessionLinesView = ICETradingChart.createSessionLines({
             chart: mainChart,
             parent: layer,
@@ -5129,28 +5143,8 @@
           this.renderOrders();
         }
 
-        paintLastPrice(plot, last, lastY) {
-          const color = last.c >= last.o ? this.upColor : this.downColor;
-          /**
-           * 最新价被推出视野时（纵向拖得远、或在标尺上把价格轴缩得很小都会发生）：
-           * **虚线不画** —— 它挂在整个 pane 栈的覆盖层上，画出去就落到下面那两块图上了；
-           * **价签钉在价格轴的上/下沿**，用户还能看到最新价、也知道它在视野的哪一侧
-           * （主流看盘软件就是这么处理的）。
-           */
-          const visible = lastY >= plot.y && lastY <= plot.y + plot.height;
-          const pinned = Math.min(Math.max(lastY, plot.y), plot.y + plot.height);
-          this.chrome.lastline.style.display = visible ? 'block' : 'none';
-          this.chrome.lastline.style.left = `${plot.x}px`;
-          this.chrome.lastline.style.width = `${plot.width}px`;
-          this.chrome.lastline.style.top = `${lastY}px`;
-          this.chrome.lastline.style.borderTopColor = color;
-          const box = this.tagBox(plot);
-          const tag = this.chrome.ltag;
-          tag.style.left = `${box.left}px`;
-          tag.style.width = `${box.width}px`;
-          tag.style.top = `${pinned - 9}px`;
-          tag.style.background = color;
-          tag.textContent = this.priceLabel(last.c);
+        paintLastPrice() {
+          if (this.priceLineView) this.priceLineView.refresh();
         }
 
         /** 把坐标对齐到**设备像素**（1 个 CSS 像素在 dpr=2 上要落到整数设备像素上才不发虚）。 */

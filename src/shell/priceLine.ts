@@ -21,10 +21,18 @@ export interface PriceLineOptions {
   label?: (price: number) => string;
   /** 覆盖层挂到哪个容器（默认画布父元素）。 */
   parent?: HTMLElement | null;
+  /** 线元素 class（默认 `ice-shell-lastline`；旧外壳可传 `lastline` 复用原样式）。 */
+  lineClassName?: string;
+  /** 价签元素 class（默认 `ice-shell-tag ice-shell-tag-last`；旧外壳可传 `tag last`）。 */
+  tagClassName?: string;
 }
 
 export interface PriceLineHandle {
   readonly layer: HTMLDivElement;
+  /** 虚线元素（宿主需要做与准星价签的避让时直接操作它）。 */
+  readonly lineElement: HTMLElement;
+  /** 右轴价签元素。 */
+  readonly tagElement: HTMLElement;
   /** 数据 / 视图变化后调（只在签名变化时写 DOM 更好，由宿主控制频率）。 */
   refresh(): void;
   destroy(): void;
@@ -38,12 +46,12 @@ const resolveColor = (value: string | (() => string) | undefined, fallback: stri
 export function createPriceLine(options: PriceLineOptions): PriceLineHandle {
   const surface = createChartSurface(options.chart, { className: 'ice-shell-price-line', parent: options.parent });
   const line = document.createElement('div');
-  line.className = 'ice-shell-lastline';
+  line.className = options.lineClassName || 'ice-shell-lastline';
   line.style.position = 'absolute';
   line.style.height = '0';
   line.style.pointerEvents = 'none';
   const tag = document.createElement('div');
-  tag.className = 'ice-shell-tag ice-shell-tag-last';
+  tag.className = options.tagClassName || 'ice-shell-tag ice-shell-tag-last';
   tag.style.position = 'absolute';
   tag.style.height = '18px';
   tag.style.lineHeight = '18px';
@@ -102,6 +110,8 @@ export function createPriceLine(options: PriceLineOptions): PriceLineHandle {
 
   return {
     layer: surface.layer,
+    lineElement: line,
+    tagElement: tag,
     refresh,
     destroy() {
       line.remove();
