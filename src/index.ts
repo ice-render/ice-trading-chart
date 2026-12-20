@@ -310,6 +310,29 @@ export type { CompareMode, CompareSeriesResult, CompareSeriesSpec } from './comp
 export { createChartLayout, gridDims } from './layout';
 export type { ChartCellSpec, ChartLayoutHandle, ChartLayoutOptions, GridPreset } from './layout';
 
+// 预警 / 回放
+export {
+  changePctAlert,
+  createAlertEngine,
+  createBrowserNotificationNotifier,
+  createWebhookNotifier,
+  indicatorAlert,
+  priceCross,
+  rangeAlert,
+} from './alerts';
+export type {
+  AlertCandle,
+  AlertCondition,
+  AlertContext,
+  AlertDirection,
+  AlertEngine,
+  AlertEngineOptions,
+  AlertRecord,
+  AlertTriggered,
+} from './alerts';
+export { createReplayController } from './replay';
+export type { ReplayController, ReplayEvent, ReplayOptions, ReplayScheduler, ReplayState } from './replay';
+
 // 外壳组件（DOM 覆盖层）
 export {
   canvasOfChart,

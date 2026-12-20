@@ -24,7 +24,7 @@
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **377**（33 套）；e2e 44 → **49** 条全绿。
+- 单测 287 → **385**（34 套）；e2e 44 → **49** 条全绿。
 
 ### 画线 N 点框架（第三批）
 
@@ -54,6 +54,13 @@
 - **`src/compare.ts`**：`buildCompareSeries(main, target, { mode: 'absolute'|'percent'|'invert', baseIndex, axisIndex, color })`（按类目对齐、缺失给 null）+ `indexTo100`。
 - **`src/export.ts`**：`exportChartCSV`（RFC 4180 转义 / 字段裁剪 / 分隔符）、`exportChartPNG`（画布 `toDataURL` + 画线 SVG 补 xmlns/viewBox 后栅格化合成，失败退回画布）、`serializeDrawingSVG`。
 - 新增 `tests/state-layout.test.ts`（12 条）。
+
+### 预警引擎 + 回放控制器（第六批）
+
+- **`src/alerts.ts`**：`createAlertEngine` — 条件 `price-cross / range(enter|exit) / change-pct(window,direction) / indicator(above|below|cross-up|cross-down, 走指标注册表) / custom(谓词)`；AND/OR 组合上限默认 5；同一根 K 默认去重（`repeatPerBar` 可开）；`check(candles)` 返回本次触发并写日志、抛 `onTrigger`、调用 `notifiers`；适配器 `createBrowserNotificationNotifier` / `createWebhookNotifier`；构造糖 `priceCross / rangeAlert / changePctAlert / indicatorAlert`。
+- **`src/replay.ts`**：`createReplayController` — 在不可变历史数据上移动光标，`slice()` 产出截断到光标的 `TradingSeriesOption`；`play / pause / toggle / step / setSpeed(0.5~50) / seek(下标|类目 key|Date) / reset`；状态 `idle|playing|paused|finished`；计时器可注入（`scheduler`）；`onBar / onStateChange / subscribe`。
+- 预警线 / 回放条等 UI 面板尚未做（库核心已就绪）；示例页未接预警面板与回放。
+- 新增 `tests/alerts-replay.test.ts`（8 条）。
 
 ### 本批未完成（下一批）
 

@@ -1310,3 +1310,12 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
   `syncDomains()` 用 `chart.silent(() => setDomain)` 防联动回环（与 panes.ts 同一手法）。
 - `src/export.ts`：`exportChartPNG` 依赖真实浏览器 Image/canvas（jsdom 测 `serializeDrawingSVG` 与无画线退路）。
 - 这批模块都只吃公开导出面，**未动上游**。
+
+## 预警与回放（2026-12-20 第六批起）
+
+- `src/alerts.ts`：条件评估用相邻两根（`bars[index-1]` 与 `bars[index]`）判穿越，去重键 = alertId + 当前根 `x`；
+  指标条件走 `getIndicator` + `buildIndicatorInput`（同一份 compute），缓存按 `id+params+key` 存。
+  新增条件类型时：改 `AlertCondition` 联合 + `evaluateCondition` + `describeCondition` 三处。
+- `src/replay.ts`：`slice()` 只切 `data`（其余字段沿用源对象），不修改源；`seek` 到最后一根会把状态置 `finished`；
+  `scheduler` 可注入（测试用假计时器），播放步间隔 = `stepMs / speed`（最小 1ms）。
+- 测试：`tests/alerts-replay.test.ts`（8 条）。

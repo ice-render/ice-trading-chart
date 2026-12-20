@@ -331,6 +331,8 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |
+| `createAlertEngine({ maxConditions?, notifiers? })` | 预警引擎：`add / remove / enable / get / list / check(candles) / log / clearLog / onTrigger / clear / destroy`；条件类型 `price-cross / range / change-pct / indicator / custom`，AND/OR 组合上限 5 条，同一根 K 默认只触发一次；条件构造糖 `priceCross / rangeAlert / changePctAlert / indicatorAlert`；通知适配器 `createBrowserNotificationNotifier / createWebhookNotifier` |
+| `createReplayController({ source, startIndex, speed, stepMs, scheduler, onBar, onStateChange })` | 回放控制器：`play / pause / toggle / step(delta) / setSpeed(0.5~50) / seek(下标|类目 key|Date) / reset / slice / subscribe / destroy`；`slice()` 给出截断到光标的 `TradingSeriesOption` |
 | `captureChartState(chart, opts)` / `applyChartState(chart, state, opts?)` / `isChartState` / `cloneChartState` | 全状态快照（上游 `toJSON` + 交易层信封：symbol / interval / theme / language / drawings）；还原支持 `optionPatch` 补函数字段 |
 | `createLayoutStore(storage?, key?)` | 布局存储：`save / load / list / remove / clear`（localStorage 或注入 KeyValueStorage） |
 | `createChartLayout({ container, preset, cells, sync })` / `gridDims` | 多图网格（1/2/3/4/6/8 预设，`setGrid / setPreset / resize / syncDomains / chartOf / holderOf / destroy`），默认按时间轴联动 |
