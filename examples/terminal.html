@@ -1297,6 +1297,10 @@
         priceLineView = null;
         /** 主图叠加图例（库侧 createSeriesLegend；点一项切换显隐）。 */
         priceLegendView = null;
+        /** 标尺手势（库侧 createAxisGestures）与十字准星（库侧 createCrosshair）。 */
+        axisGestures = null;
+        crosshairView = null;
+        gestureDragging = false;
         /**
          * 自定义面板的内容（名字 → 面板元素）。
          *
@@ -2368,10 +2372,6 @@
             '<div class="pane-title" data-pane="indicator"></div>' +
             '<div class="pane-title legend" data-pane="price"></div>' +
             '<div class="watermark">SYN/USDT</div>' +
-            '<div class="hline"></div>' +
-            '<div class="vline"></div>' +
-            '<div class="tag price">-</div>' +
-            '<div class="tag time">-</div>' +
             '';
           document.getElementById('panes').appendChild(layer);
           // 横线颜色与引擎竖线共用一个来源
@@ -2386,10 +2386,6 @@
             indicatorTitle: layer.querySelector('.pane-title[data-pane="indicator"]'),
             priceLegend: layer.querySelector('.pane-title[data-pane="price"]'),
             watermark: layer.querySelector('.watermark'),
-            hline: layer.querySelector('.hline'),
-            vline: layer.querySelector('.vline'),
-            ptag: layer.querySelector('.tag.price'),
-            xtag: layer.querySelector('.tag.time'),
           };
           // 会话分隔线 / 窗口极值标记改走库侧外壳组件（挂进 chrome 覆盖层，坐标同源）
           const mainChart = () => (this.stack ? this.stack.chartOf('price') : null);
@@ -2453,6 +2449,36 @@
                 ? this.visibleCandles().filter((row) => row.o !== undefined && isFinite(row.h) && isFinite(row.l))
                 : [],
           });
+          // 十字准星改走库侧 createCrosshair（挂 #panes 覆盖层，事件冒泡在 #panes 上；磁吸/读数格式由页面给）
+          const panesHost = document.getElementById('panes');
+          this.crosshairView = ICETradingChart.createCrosshair({
+            stack: this.stack,
+            parent: panesHost,
+            lineColor: TerminalPage.RULER_COLOR,
+            enabled: () => this.chartView === 'basic',
+            vlineClassName: 'vline',
+            hlineClassName: 'hline',
+            priceTagClassName: 'tag price',
+            timeTagClassName: 'tag time',
+            formatValue: (paneId, value) => this.paneValueLabel(paneId, value),
+            formatTime: (xValue) => (xValue === undefined || xValue === null ? '' : this.displayLabel(String(xValue))),
+            magnetValue: (value, paneId) => {
+              if (!this.magnet || paneId !== 'price') return null;
+              const reading = this.readout ? this.readout.read() : null;
+              if (!reading) return null;
+              let best = null;
+              let bestDistance = Infinity;
+              for (const price of [reading.open, reading.high, reading.low, reading.close]) {
+                const distance = Math.abs(price - value);
+                if (distance < bestDistance) {
+                  bestDistance = distance;
+                  best = price;
+                }
+              }
+              return best;
+            },
+          });
+          this.chrome.ptag = this.crosshairView.priceTagElement;
           this.syncChromeBox();
           this.syncDrawBar();
         }
@@ -4108,189 +4134,37 @@
         }
 
         /**
-         * **标尺上的手势**（这条带子归页面，引擎不认 —— 它的交互一律要求指针落在绘图区内）。
-         *
-         * | 手势 | 作用 | 为什么需要 |
-         * | --- | --- | --- |
-         * | 右侧数值标尺上**双击** | 该 pane 的数值轴自适应 | `pan.axes: 'xy'` 让纵向拖动成为「手动量程」，拖过头之后唯一的出口是「重置」，而那个会连数据一起重采样 |
-         * | 右侧数值标尺上**滚轮** | 缩放该 pane 的数值轴（指针为锚点） | 滚轮在绘图区里是**时间轴**缩放，数值轴的缩放要有自己的落点，主流看盘软件就是在标尺上滚 |
-         * | 右侧数值标尺上**按住上下拖** | 缩放该 pane 的数值轴（向上拖 = 放大） | 主流看盘软件的主力手势：滚轮适合微调，拖拽才是「一把拉到位」 |
-         * | 底部**时间轴**上双击 | 重置时间轴：回到默认根数 + 跟盘 | 缩放到一根 K 占半屏之后，要有一步回到默认视野的入口 |
-         *
-         * 判据都是「落在哪一条带子上」：右侧标尺 = 绘图区右缘 → 画布右缘且纵向在绘图区内；
-         * 时间轴 = 最下面那块绘图区下缘 → 画布下缘。落在绘图区里的双击 / 滚轮都不是这些手势
-         * （滚轮照旧归引擎）。三块 pane 各自认自己的标尺。
-         *
-         * 画线工具武装时这一片归画线层（与拖动平移同一条纪律），不参与。
+         * 标尺上的手势改走库侧 `createAxisGestures`：双击数值轴自适应 / 时间轴重置、滚轮缩放数值轴、
+         * 按住标尺上下拖缩放（快照口径）、触控板横向双指平移时间轴、右键菜单回调。
+         * 光标（ns-resize）与提示 / 刻度密度刷新通过回调仍由页面管。
          */
         bindAxisGestures() {
           const host = document.getElementById('panes');
-          host.addEventListener('dblclick', (event) => this.onAxisDblclick(event));
-          // 触控板横向双指 = 平移时间轴。必须在**捕获阶段**挂：下面那条标尺滚轮、以及引擎
-          // 的全局滚轮监听都在冒泡阶段，捕获才抢得到这一笔（见 onTrackpadWheel）。
-          host.addEventListener('wheel', (event) => this.onTrackpadWheel(event), { passive: false, capture: true });
-          // 标尺上的滚轮必须 preventDefault（否则整页跟着滚），所以这里不能是 passive
-          host.addEventListener('wheel', (event) => this.onAxisWheel(event), { passive: false });
-          host.addEventListener('contextmenu', (event) => this.onAxisContextMenu(event));
-          host.addEventListener('pointerdown', (event) => this.onAxisDragStart(event, host));
-          host.addEventListener('pointermove', (event) => this.onAxisDragMove(event));
-          host.addEventListener('pointerup', (event) => this.onAxisDragEnd(event));
-          host.addEventListener('pointercancel', (event) => this.onAxisDragEnd(event));
-        }
-
-        /**
-         * 标尺上按下 = 开始「拖拽缩放」（不是平移）。
-         *
-         * 拖动过程中指针会离开标尺（甚至离开绘图区），所以按下时**抓住指针**：
-         * 后面的 move / up 全都会送到 `#panes` 上，不会因为离开元素而丢事件。
-         */
-        onAxisDragStart(event, host) {
-          if (event.button !== 0) return;
-          if (this.drawing && this.drawing.mode()) return;
-          const hit = this.valueAxisAt(event.clientX, event.clientY);
-          if (!hit) return;
-          const chart = this.stack.chartOf(hit.pane);
-          const scale = chart ? ICETradingChart.beginValueAxisScale(chart, hit.y) : null;
-          if (!scale) return;
-          this.axisDrag = { pane: hit.pane, scale };
-          // 这里**不能** preventDefault：取消 pointerdown 会连带压掉兼容鼠标事件，
-          // 有些浏览器里双击就不成立了（标尺上的双击是「自适应」）。要拦的默认行为
-          // （拖拽选中文字）在 move 那一步拦，见 onAxisDragMove。
-          if (typeof host.setPointerCapture === 'function') {
-            try {
-              host.setPointerCapture(event.pointerId);
-            } catch (error) {
-              // 指针已经不在了（合成事件 / 已经抬起）——不影响后续的 move 处理
-            }
-          }
-          this.syncCursor();
-        }
-
-        /** 标尺拖拽中：把窗口按快照重新算一遍（拖回出发点就回到原样）。 */
-        onAxisDragMove(event) {
-          if (!this.axisDrag) return;
-          // 按住拖动时别让浏览器顺手选中页面上的文字（取消 move 的兼容鼠标事件即可）
-          event.preventDefault();
-          const chart = this.stack.chartOf(this.axisDrag.pane);
-          const local = this.paneLocalY(this.axisDrag.pane, event.clientY);
-          if (!chart || local === null) return;
-          if (!ICETradingChart.applyValueAxisScale(chart, this.axisDrag.scale, local)) return;
-          this.chromeSig = '';
-          this.syncChrome(true);
-        }
-
-        onAxisDragEnd(event) {
-          if (!this.axisDrag) return;
-          // pointerup / pointercancel 也带最终坐标：快速拖动时最后一两个 pointermove 可能被合并/丢弃，
-          // 不补这一笔的话「拖回出发点」会停在上一步（实测偶发：域偏 50~100、span 差 50+）
-          if (event && typeof event.clientY === 'number') {
-            const chart = this.stack ? this.stack.chartOf(this.axisDrag.pane) : null;
-            const local = this.paneLocalY(this.axisDrag.pane, event.clientY);
-            if (chart && local !== null && ICETradingChart.applyValueAxisScale(chart, this.axisDrag.scale, local)) {
+          this.axisGestures = ICETradingChart.createAxisGestures({
+            stack: this.stack,
+            host,
+            zoomFactor: TerminalPage.ZOOM_FACTOR,
+            isBlocked: () => !!(this.drawing && this.drawing.mode()),
+            onResetTime: () => this.resumeFollow('时间轴已重置（回到最新）'),
+            onContextMenu: (hit, event) => this.onAxisContextMenu(event),
+            onDragStart: () => {
+              this.gestureDragging = true;
+              this.syncCursor();
+            },
+            onDragEnd: () => {
+              this.gestureDragging = false;
+              this.syncCursor();
+            },
+            onResetValue: () => {
+              this.scheduleViewRefresh();
+              this.setHint('价格轴已自适应');
+            },
+            onChange: (kind) => {
               this.chromeSig = '';
               this.syncChrome(true);
-              // 拖拽期间 zoom:change 排的 rAF 视图刷新生效时会把「还原快照」的窗口按当前档数再取整一次
-              // （偶发差一档 50：实测 [42000,42700] → [42000,42650]）—— 松手这一笔已经同步还原，取消它
-              if (this.viewFrame) {
-                cancelAnimationFrame(this.viewFrame);
-                this.viewFrame = null;
-              }
-              // 松手后按「当前状态」重新求值一次 option（自动量程时用 fresh 的 visiblePriceRange + tickCount，
-              // 不沿用拖拽途中 rAF 烘进 option 的旧 tickCount —— 否则自动域会偶尔少掉一档）
-              this.stack.refresh({ animate: false, preserveView: true });
-              this.chromeSig = '';
-              this.syncChrome(true);
-            }
-          }
-          this.axisDrag = null;
-          this.syncCursor();
-        }
-
-        /** 右侧标尺双击 = 数值轴自适应；底部时间轴双击 = 重置时间轴。 */
-        onAxisDblclick(event) {
-          if (this.drawing && this.drawing.mode()) return;
-          const value = this.valueAxisAt(event.clientX, event.clientY);
-          if (value) {
-            event.preventDefault();
-            const chart = this.stack.chartOf(value.pane);
-            if (!chart || !ICETradingChart.resetAutoScale(chart)) return;
-            // 量程变了 → 外壳（最新价线、右轴价签、准星横线）要按新刻度重画
-            this.chromeSig = '';
-            this.syncChrome(true);
-            // 而且要让 option 重新求值一次：刻度档数是按**当前 y 窗口**反推的，
-            // 自适应把窗口换回自动那一段之后，旧档数是照手动窗口算的（实测：档数偏粗，一档 57px）
-            this.scheduleViewRefresh();
-            return this.setHint(value.pane === 'price' ? '价格轴已自适应' : '已恢复自动量程');
-          }
-          if (!this.timeAxisAt(event.clientX, event.clientY)) return;
-          event.preventDefault();
-          this.resumeFollow('时间轴已重置（回到最新）');
-        }
-
-        /**
-         * 触控板**横向**双指 = 平移时间轴（竖向仍然归缩放）。
-         *
-         * 为什么得在页面里拦：引擎的滚轮只读 `deltaY`（`InteractionController.onBusWheel`），
-         * **完全无视 `deltaX`**。触控板上横向双指的 `deltaY` 是 0，会被当成「向下滚一格」，
-         * 于是用户想「左右看看 K 线」时画面反而一路**缩小** —— 就是那个「很奇怪」的行为。
-         *
-         * 这里在**捕获阶段**先判一次主方向（引擎的轮子挂在 window 的冒泡阶段，捕获抢先）：
-         * - 横向为主 → 翻译成时间轴平移，并就地拦下，不让引擎再收到；
-         * - 竖向、以及斜向偏竖 → 原样放行：指针在绘图区里归引擎缩放，在右侧标尺上归
-         *   页面的 `onAxisWheel` 缩数值轴。
-         *
-         * 平移量按「像素 → 根」换算并**带余数累加**（见 `wheelPanAcc`）：触控板的 deltaX 是
-         * 连续小量，直接取整会一直凑不满一根，`panTimeAxis` 还会把 0 当成「没给 bars」而大跳。
-         */
-        onTrackpadWheel(event) {
-          const deltaX = Number(event.deltaX) || 0;
-          const deltaY = Number(event.deltaY) || 0;
-          if (!deltaX || Math.abs(deltaX) <= Math.abs(deltaY)) return;
-          /**
-           * ⚠️ 这里**不许**像 `onAxisWheel` / 拖拽那样「画线工具武装就让开」。
-           *
-           * 画线层只用 **pointer** 事件（`src/drawing.ts` 里 `wheel` 出现 0 次），滚轮跟画线
-           * 毫无关系 —— 让开只会把这笔横向手势漏给引擎，而引擎把 `deltaY = 0` 读成「向下滚」
-           * 而**缩小**（实测：武装后横向滚 6 次，窗口 120 → 360 根）。主流看盘软件里画着线
-           * 也照常缩放 / 平移，所以滚轮一律走这条，不看画线状态。
-           */
-          const chart = this.stack ? this.stack.chartOf('price') : null;
-          if (!chart) return;
-          // 拦下：这一笔归平移，别让引擎把 deltaY=0 读成「缩小」
-          event.preventDefault();
-          event.stopPropagation();
-          const plot = ICETradingChart.plotRect(chart);
-          const domain = chart.getDomain('x');
-          const count = domain ? domain.length : 0;
-          // 一根占多少像素：可见窗口铺满绘图区宽（类目轴等宽）
-          const perBar = plot && plot.width > 0 && count > 1 ? plot.width / (count - 1) : 8;
-          /**
-           * `deltaX > 0` = **向右滚动** = 内容左移（看到右边更新的那一段）—— 也就是
-           * 「双指往左滑」与「用鼠标把 K 线往左拖」在同一个方向上。三种手势必须同号，
-           * 所以这里**直接累加**，不要翻符号（第一版写成 `-=`，方向正好反了）。
-           * `panTimeAxis` 的口径：正数 = 往新的数据看。
-           */
-          this.wheelPanAcc += deltaX / perBar;
-          const bars = Math.trunc(this.wheelPanAcc);
-          if (!bars) return;
-          this.wheelPanAcc -= bars;
-          if (ICETradingChart.panTimeAxis(chart, { bars })) {
-            this.stack.syncDomains();
-          }
-        }
-
-        /** 右侧标尺滚轮 = 缩放该 pane 的数值轴（指针指着的那个价格停在原地）。 */
-        onAxisWheel(event) {
-          if (this.drawing && this.drawing.mode()) return;
-          const hit = this.valueAxisAt(event.clientX, event.clientY);
-          if (!hit) return;
-          event.preventDefault();
-          const chart = this.stack.chartOf(hit.pane);
-          if (!chart) return;
-          const factor = event.deltaY < 0 ? TerminalPage.ZOOM_FACTOR : 1 / TerminalPage.ZOOM_FACTOR;
-          if (!ICETradingChart.zoomValueAxis(chart, { factor, anchorY: hit.y })) return;
-          this.chromeSig = '';
-          this.syncChrome(true);
+              if (kind === 'time-pan') this.scheduleViewRefresh();
+            },
+          });
         }
 
         /**
@@ -4306,7 +4180,7 @@
          * 屏幕坐标无关：这几件事只发生在**按下 / 抬起**两个瞬间，跟移动了多少像素无关。
          */
         syncCursor() {
-          const next = this.axisDrag || this.axisHover ? 'ns-resize' : this.pressed ? 'grabbing' : '';
+          const next = this.gestureDragging || this.axisHover ? 'ns-resize' : this.pressed ? 'grabbing' : '';
           if (next === this.cursor) return;
           this.cursor = next;
           document.getElementById('panes').style.cursor = next;
@@ -5104,7 +4978,7 @@
           this.chromeSig = signature;
 
           this.paintLastPrice(plot, last, lastY);
-          this.paintPointer(priceChart, plot, lastY);
+          this.syncPriceTagCollision(lastY);
           this.renderTopbar();
           this.renderPosition();
           this.renderOrders();
@@ -5120,111 +4994,22 @@
           return Math.round(value * dpr) / dpr;
         }
 
-        /**
-         * 十字准星。两条线都由页面画，**自由跟随指针**（不做任何吸附）。
-         *
-         * - **竖线**在指针的 x 上，从最上面那块绘图区的顶一直画到最后一块的底 ——
-         *   一条线就是「时间标尺」。三块 pane 的绘图区 x 范围完全相同（等宽对齐保证），
-         *   所以一个 x 就能贯穿整摞图。
-         * - **横线 + 右轴价签**在指针的 y 上，但只画在**指针所在的那一块**里，
-         *   读数用那一块自己的 y 轴 —— 所以在成交量 pane 上读到的是成交量。
-         * - **时间签**贴在最下面那块的时间轴上，跟着指针 x 走；文字是**最近那一根**的时间
-         *   （自由跟随 + 就近读数，这与主流看盘软件的默认准星一致）。
-         *
-         * 为什么不让引擎画竖线：引擎的准星吸附柱心，慢速横移时线会「一动不动然后跳一格」。
-         */
-        paintPointer(priceChart, plot, lastY) {
-          const spot = this.pointer;
-          const paneChart = spot ? this.stack.chartOf(spot.pane) : null;
-          const panePlot = paneChart ? ICETradingChart.plotRect(paneChart) : null;
-          const geom = spot ? this.paneGeom[spot.pane] : null;
-          const show = !!(spot && paneChart && panePlot && geom);
-
-          // ---- 竖线：只看 x 在不在绘图区内，纵向上贯穿整摞 pane ----
-          const inPlotX = show && spot.x >= panePlot.x && spot.x <= panePlot.x + panePlot.width;
-          const ruler = this.rulerSpan();
-          this.chrome.vline.style.display = inPlotX && ruler ? 'block' : 'none';
-          if (inPlotX && ruler) {
-            this.chrome.vline.style.left = `${this.snapDevice(spot.x)}px`;
-            this.chrome.vline.style.top = `${ruler.top}px`;
-            this.chrome.vline.style.height = `${ruler.height}px`;
+        /** 竖线贯穿的范围：最上面那块绘图区的顶 → 最后一块绘图区的底（覆盖层坐标系）。 */
+        /** 准星价签与最新价签会叠在一起：指针在读数时把最新价签让开（库侧准星只画自己的两条线/标签）。 */
+        syncPriceTagCollision(lastY) {
+          if (this.crosshairView) this.crosshairView.refresh();
+          const tag = this.chrome && this.chrome.ltag;
+          if (!tag) return;
+          const cp = this.crosshairView ? this.crosshairView.pointer() : null;
+          let collide = false;
+          if (cp && cp.paneId === 'price' && cp.value !== null) {
+            const pointerTop = cp.y;
+            if (!this.tagHeight) this.tagHeight = this.chrome.ptag ? this.chrome.ptag.offsetHeight || 21 : 21;
+            collide = Math.abs(pointerTop - lastY) < this.tagHeight + 1;
           }
-
-          // ---- 横线 + 价签：只在指针**落在这一块的绘图区里**时才画 ----
-          // 两个方向都要判：指针停在右侧标尺上（x 出了绘图区）时，y 那一读数是「悬空的」——
-          // 画出来会让用户以为标尺也是绘图区的一部分（标尺上的手势是缩放/自适应，不是读数）。
-          let value = null;
-          if (show) {
-            const local = ICETradingChart.yToPrice(paneChart, spot.y, 0);
-            const inPlotY = spot.y >= panePlot.y && spot.y <= panePlot.y + panePlot.height;
-            if (local !== null && inPlotX && inPlotY) value = local;
-          }
-          // 磁吸：把横线（和它的价签）吸到**这一根**最近的那一个价上（主流看盘软件的「磁吸」）
-          if (value !== null && this.magnet && spot.pane === 'price') {
-            const reading = this.readout.read();
-            if (reading) {
-              let best = null;
-              let bestDistance = Infinity;
-              for (const price of [reading.open, reading.high, reading.low, reading.close]) {
-                const distance = Math.abs(price - value);
-                if (distance < bestDistance) {
-                  bestDistance = distance;
-                  best = price;
-                }
-              }
-              if (best !== null) value = best;
-            }
-          }
-          const showH = value !== null;
-          this.chrome.hline.style.display = showH ? 'block' : 'none';
-          this.chrome.ptag.style.display = showH ? 'block' : 'none';
-          let pointerTop = null;
-          if (showH) {
-            // 磁吸时横线画在**吸附到的那个价**上，而不是指针的 y 上
-            const snapped = this.magnet && spot.pane === 'price' ? ICETradingChart.priceToY(paneChart, value, 0) : null;
-            pointerTop = geom.top + (snapped === null ? spot.y : snapped);
-            const box = this.tagBox(panePlot);
-            this.chrome.hline.style.left = `${panePlot.x}px`;
-            this.chrome.hline.style.width = `${panePlot.width}px`;
-            this.chrome.hline.style.top = `${pointerTop}px`;
-            this.chrome.ptag.style.left = `${box.left}px`;
-            this.chrome.ptag.style.width = `${box.width}px`;
-            this.chrome.ptag.style.top = `${pointerTop - 9}px`;
-            this.chrome.ptag.textContent = this.paneValueLabel(spot.pane, value);
-          }
-          // 准星价签与最新价签会叠在一起：指针在读数时把最新价签让开（主流看盘软件也是这样）。
-          // 阈值取标签**实际高度**而不是拍一个数 —— 拍小了就会看到两个价签压在一起。
-          if (!this.tagHeight) this.tagHeight = this.chrome.ptag.offsetHeight || 21;
-          const collide = pointerTop !== null && Math.abs(pointerTop - lastY) < this.tagHeight + 1;
-          this.chrome.ltag.style.display = collide ? 'none' : 'block';
-
-          // ---- 时间签：贴底部时间轴，跟指针 x 走，文字取最近那一根 ----
-          const reading = this.readout.read();
-          const bottomId = TerminalPage.PANES[TerminalPage.PANES.length - 1];
-          const bottomChart = this.stack.chartOf(bottomId);
-          const bottomPlot = bottomChart ? ICETradingChart.plotRect(bottomChart) : null;
-          const bottomGeom = this.paneGeom[bottomId];
-          if (inPlotX && reading && bottomPlot && bottomGeom) {
-            const chip = this.chrome.xtag;
-            chip.style.display = 'block';
-            const text = this.displayLabel(reading.xValue);
-            if (text !== this.xtagText) {
-              // 宽度量一次就够（同一段周期里标签宽度基本一样），别每帧读 offsetWidth
-              chip.textContent = text;
-              this.xtagText = text;
-              this.xtagWidth = chip.offsetWidth || this.xtagWidth;
-            }
-            // 左右两端要收进来，否则标签会溢出绘图区
-            const half = this.xtagWidth / 2;
-            const left = Math.min(Math.max(spot.x, bottomPlot.x + half), bottomPlot.x + bottomPlot.width - half);
-            chip.style.left = `${this.snapDevice(left)}px`;
-            chip.style.top = `${bottomGeom.top + bottomPlot.y + bottomPlot.height + 3}px`;
-          } else {
-            this.chrome.xtag.style.display = 'none';
-          }
+          tag.style.display = collide ? 'none' : 'block';
         }
 
-        /** 竖线贯穿的范围：最上面那块绘图区的顶 → 最后一块绘图区的底（覆盖层坐标系）。 */
         rulerSpan() {
           const ids = TerminalPage.PANES;
           const first = ids[0];

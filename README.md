@@ -482,6 +482,7 @@ npm run build && npx http-server . -p 8102 -c-1
 ## 开发
 
 ```bash
+node scripts/bench-1m.mjs 1000000   # 1M 根浏览器冒烟基准（Playwright Chromium）
 npm run build && npm run verify   # types:check → build → jest
 npm run test:e2e                 # playwright（端口 8102）
 npm run verify:full              # verify + e2e

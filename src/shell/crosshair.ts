@@ -39,10 +39,21 @@ export interface CrosshairOptions {
   magnetValue?: (value: number, paneId: string, index: number | null) => number | null | undefined;
   /** 指针进入 / 移动 / 离开时回调（离开传 null）。 */
   onMove?: (pointer: CrosshairPointer | null) => void;
+  /** 是否启用（返回 false 时隐藏并忽略指针；例如切到深度图视图）。 */
+  enabled?: () => boolean;
+  /** 元素 class 覆盖（旧外壳可传 `vline` / `hline` / `tag price` / `tag time` 复用原样式）。 */
+  vlineClassName?: string;
+  hlineClassName?: string;
+  priceTagClassName?: string;
+  timeTagClassName?: string;
 }
 
 export interface CrosshairHandle {
   readonly layer: HTMLDivElement;
+  readonly vlineElement: HTMLElement;
+  readonly hlineElement: HTMLElement;
+  readonly priceTagElement: HTMLElement;
+  readonly timeTagElement: HTMLElement;
   /** 视图 / 数据变化后重画（沿用上次指针位置）。 */
   refresh(): void;
   /** 立即隐藏（不触发 onMove？会触发 null）。 */
@@ -63,7 +74,7 @@ export function createCrosshair(options: CrosshairOptions): CrosshairHandle {
 
   const makeLine = (kind: 'v' | 'h') => {
     const el = document.createElement('div');
-    el.className = `ice-shell-crosshair-${kind}`;
+    el.className = kind === 'v' ? options.vlineClassName || 'ice-shell-crosshair-v' : options.hlineClassName || 'ice-shell-crosshair-h';
     el.style.position = 'absolute';
     el.style.pointerEvents = 'none';
     if (kind === 'v') {
@@ -78,7 +89,7 @@ export function createCrosshair(options: CrosshairOptions): CrosshairHandle {
   };
   const makeTag = (kind: 'price' | 'time') => {
     const el = document.createElement('div');
-    el.className = `ice-shell-tag ice-shell-tag-${kind}`;
+    el.className = kind === 'price' ? options.priceTagClassName || 'ice-shell-tag ice-shell-tag-price' : options.timeTagClassName || 'ice-shell-tag ice-shell-tag-time';
     el.style.position = 'absolute';
     el.style.display = 'none';
     el.style.height = '18px';
@@ -131,6 +142,14 @@ export function createCrosshair(options: CrosshairOptions): CrosshairHandle {
   };
 
   const update = (clientX: number, clientY: number) => {
+    if (options.enabled && !options.enabled()) {
+      clearDom();
+      if (current) {
+        current = null;
+        if (options.onMove) options.onMove(null);
+      }
+      return;
+    }
     lastClient = { x: clientX, y: clientY };
     const box = surface.refresh();
     const mainChart = stack.chartOf(mainPaneId);
@@ -246,6 +265,10 @@ export function createCrosshair(options: CrosshairOptions): CrosshairHandle {
 
   return {
     layer: surface.layer,
+    vlineElement: vline,
+    hlineElement: hline,
+    priceTagElement: ptag,
+    timeTagElement: xtag,
     refresh() {
       if (lastClient) update(lastClient.x, lastClient.y);
     },
