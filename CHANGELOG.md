@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### 性能剖面（1M 根）：测量工具 + 结论
+
+- 新增 `scripts/profile-1m.mjs`：1M 根 K 线分段剖面（数据/指标纯函数/对象分配/建图与首帧/缩放 300 根同步渲染（正常 vs Canvas 落墨打桩）/四种实时追加写法 + CDP CPU 采样按函数归因）；`plans/perf-profile-1m.md` 记录数据与结论；
+- 结论：瓶颈是类目轴上 raw 虚拟派生系列可见窗口退化为全量 1M（`xMonotonic=false` → 每帧全量扫描；量柱 `drawDense` 按全量聚合）；实时只追加 K 会使 `xFrom` 点数失配 → 类目域退回 `String()+Map` 合并（~90ms/tick）；环形态稳态 append ~2.2ms + 渲染 ~10ms（首帧转环 ~380ms 一次性）。
+
 ### 下单面板视觉重做 + workbench PNG 预览修复
 
 - `examples/terminal.html` 下单面板对齐主流合约/交易票样式（参考 TradingView Order Ticket 与主流交易所合约下单区）：
