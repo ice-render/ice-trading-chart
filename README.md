@@ -331,6 +331,11 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |
+| `captureChartState(chart, opts)` / `applyChartState(chart, state, opts?)` / `isChartState` / `cloneChartState` | 全状态快照（上游 `toJSON` + 交易层信封：symbol / interval / theme / language / drawings）；还原支持 `optionPatch` 补函数字段 |
+| `createLayoutStore(storage?, key?)` | 布局存储：`save / load / list / remove / clear`（localStorage 或注入 KeyValueStorage） |
+| `createChartLayout({ container, preset, cells, sync })` / `gridDims` | 多图网格（1/2/3/4/6/8 预设，`setGrid / setPreset / resize / syncDomains / chartOf / holderOf / destroy`），默认按时间轴联动 |
+| `buildCompareSeries(main, target, spec)` / `indexTo100` | 对比叠加：`absolute / percent / invert`，按类目对齐缺失给 null；主系列归一 100 |
+| `exportChartCSV(source, opts?)` / `exportChartPNG(chart, opts?)` / `serializeDrawingSVG(svg, w, h)` | CSV 导出、PNG 导出（可把画线 SVG 覆盖层栅格化合成，失败退回画布）、画线 SVG 序列化 |
 | `registerChartType` / `getChartType` / `listChartTypes` / `expandTradingSeries` / `heikinAshiData` | 图表类型注册表：`renderAs` 支持 `candlestick / hollow / ohlc / hlc / columns / heikin / line / area / line_markers`；`transformData` 做数据派生、`extraSeries` 追加辅助系列（带标记折线的散点） |
 | `formatMarketTime(value, mode, { timezone, hour12, locale })` / `createTimeFormatter` | 时区感知的时间格式化（date / time / datetime / full；12/24 小时制） |
 | `createSessionCalendar({ timezone, open, close, weekdays, holidays })` | 会话日历：`stateAt(ts)` 给 open / closed / holiday，`isOpen(ts)` 判断交易时段 |

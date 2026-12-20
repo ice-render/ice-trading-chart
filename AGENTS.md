@@ -1301,3 +1301,12 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - 内置 `line / area` **不能**挂 `virtual`（类目轴 + 数值列冲突）；自定义类型默认 `virtual: true`（与旧 candlestick 一致）。
 - `heikinAshiData` 产出新数组（不改调用方数据）；提示框 formatter 仍持原始 seriesOption —— HA 下读数/提示框口径差异已知，后续统一。
 - `src/time.ts` 只用 `Intl.DateTimeFormat`（`hourCycle` 走 any 断言，兼容旧 lib 定义）；会话日历用 `formatToParts` 拼 `YYYY-MM-DD` 后算星期。
+
+## 状态 / 网格 / 对比 / 导出（2026-12-20 第五批起）
+
+- `src/state.ts`：快照是 `{ version:1, chart: 上游 toJSON(), meta:{symbol,interval,theme,language,drawings,...} }`；
+  还原走 `chart.fromJSONObject(clone, { optionPatch })`（函数字段已剥离，宿主必须自己给 patch）。
+- `src/layout.ts`：每格一个 `createTradingChart`；默认 `linkCharts(charts,{axis:'x',hover,zoom,brush})`；
+  `syncDomains()` 用 `chart.silent(() => setDomain)` 防联动回环（与 panes.ts 同一手法）。
+- `src/export.ts`：`exportChartPNG` 依赖真实浏览器 Image/canvas（jsdom 测 `serializeDrawingSVG` 与无画线退路）。
+- 这批模块都只吃公开导出面，**未动上游**。

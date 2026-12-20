@@ -287,6 +287,29 @@ export {
 } from './chartTypes';
 export type { ChartTypeDescriptor } from './chartTypes';
 
+// 状态快照 / 布局存储 / 导出 / 对比叠加 / 多图网格
+export {
+  applyChartState,
+  captureChartState,
+  cloneChartState,
+  createLayoutStore,
+  isChartState,
+} from './state';
+export type {
+  ApplyChartStateOptions,
+  CaptureChartStateOptions,
+  ChartLayoutState,
+  ChartSnapshotState,
+  KeyValueStorage,
+  LayoutStore,
+} from './state';
+export { exportChartCSV, exportChartPNG, serializeDrawingSVG } from './export';
+export type { ChartLikeForExport, ExportPngOptions } from './export';
+export { buildCompareSeries, indexTo100 } from './compare';
+export type { CompareMode, CompareSeriesResult, CompareSeriesSpec } from './compare';
+export { createChartLayout, gridDims } from './layout';
+export type { ChartCellSpec, ChartLayoutHandle, ChartLayoutOptions, GridPreset } from './layout';
+
 // 外壳组件（DOM 覆盖层）
 export {
   canvasOfChart,

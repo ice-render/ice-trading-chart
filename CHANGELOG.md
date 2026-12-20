@@ -24,7 +24,7 @@
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **365**（32 套）；e2e 44 → **49** 条全绿。
+- 单测 287 → **377**（33 套）；e2e 44 → **49** 条全绿。
 
 ### 画线 N 点框架（第三批）
 
@@ -46,6 +46,14 @@
 - 示例页图表类型菜单新增：美国线 / 收盘线 / 柱状 / 平均 K 线 / 带标记折线；新增 `e2e/chart-types.spec.ts`（2 条）。
 - 新增 `tests/chart-types.test.ts`（9 条）与 `tests/time.test.ts`（6 条）。
 - 本批未完成：阶梯 / 基线 / HLC 面积（需新渲染器）；**真百分比 / 指数 100 / 倒置轴**（上游 `ScaleType` 仅 linear/category/time/log，待上游扩展或数据归一化方案）；时区 / 会话日历尚未接进示例页 UI。
+
+### 状态快照 / 布局 / 多图网格 / 对比 / 导出（第五批）
+
+- **`src/state.ts`**：`captureChartState / applyChartState / isChartState / cloneChartState`（上游 `toJSON / fromJSONObject` + 交易层信封；`optionPatch` 补回 formatter 等函数字段）；`createLayoutStore`（save/load/list/remove/clear，走 localStorage 或注入存储）。
+- **`src/layout.ts`**：`createChartLayout({ container, preset, cells, sync })` — 1/2/3/4/6/8 网格预设、`setGrid / setPreset / resize / syncDomains / chartOf / holderOf / destroy`；默认 `linkCharts(axis:'x')` 联动时间轴、悬停与缩放；空格子占位。
+- **`src/compare.ts`**：`buildCompareSeries(main, target, { mode: 'absolute'|'percent'|'invert', baseIndex, axisIndex, color })`（按类目对齐、缺失给 null）+ `indexTo100`。
+- **`src/export.ts`**：`exportChartCSV`（RFC 4180 转义 / 字段裁剪 / 分隔符）、`exportChartPNG`（画布 `toDataURL` + 画线 SVG 补 xmlns/viewBox 后栅格化合成，失败退回画布）、`serializeDrawingSVG`。
+- 新增 `tests/state-layout.test.ts`（12 条）。
 
 ### 本批未完成（下一批）
 
