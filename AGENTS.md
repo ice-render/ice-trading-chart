@@ -1292,3 +1292,12 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
   `dump()` 仍返回数组（旧契约）；`load()` 兼容数组 / v2。
 - 现有 `tests/drawing.test.ts`（旧 4 工具 14 条）必须保持全绿；新能力在 `tests/drawing-tools.test.ts`（9 条）。
 - 画线仍在 **SVG 覆盖层**：不随 canvas `toDataURL` 导出（PNG 合成留给 E 阶段）。
+
+## 图表类型注册表与时间工具（2026-12-20 第四批起）
+
+- `src/chartTypes.ts` 自注册内置类型；`chart.ts` 的 `renderSeriesList` 只做 `isCandle ? expandTradingSeries : 原样`。
+- 自定义渲染类型（`ohlc_bars / hlc_bars / columns`）继承 `CandlestickSeries`，复用私有列存要经 `(this as any).columns()` /
+  `visibleRange()` / `beginDraw()/endDraw()` —— 与基类实现绑定，改 CandlestickSeries 的列存/生命周期时要同步看变体。
+- 内置 `line / area` **不能**挂 `virtual`（类目轴 + 数值列冲突）；自定义类型默认 `virtual: true`（与旧 candlestick 一致）。
+- `heikinAshiData` 产出新数组（不改调用方数据）；提示框 formatter 仍持原始 seriesOption —— HA 下读数/提示框口径差异已知，后续统一。
+- `src/time.ts` 只用 `Intl.DateTimeFormat`（`hourCycle` 走 any 断言，兼容旧 lib 定义）；会话日历用 `formatToParts` 拼 `YYYY-MM-DD` 后算星期。

@@ -273,6 +273,20 @@ export {
 } from './indicators';
 export type { AdxResult, IchimokuResult, KdjResult } from './indicators';
 
+// 时间工具（时区 / 会话日历）
+export { createSessionCalendar, createTimeFormatter, formatMarketTime } from './time';
+export type { MarketTimeMode, MarketTimeOptions, SessionCalendar, SessionCalendarOptions, SessionState } from './time';
+
+// 图表类型注册表
+export {
+  expandTradingSeries,
+  getChartType,
+  heikinAshiData,
+  listChartTypes,
+  registerChartType,
+} from './chartTypes';
+export type { ChartTypeDescriptor } from './chartTypes';
+
 // 外壳组件（DOM 覆盖层）
 export {
   canvasOfChart,

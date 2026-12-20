@@ -1517,6 +1517,10 @@
           if (this.chartType === 'line' || this.chartType === 'area') {
             return { ...series, renderAs: this.chartType, color: this.upColor, lineWidth: 1.4 };
           }
+          // 库侧图表类型注册表里的其它类型：带标记折线 / 美国线 / 收盘线 / 柱状 / 平均 K 线
+          if (['ohlc', 'hlc', 'columns', 'heikin', 'line_markers'].indexOf(this.chartType) >= 0) {
+            return { ...series, renderAs: this.chartType };
+          }
           return series;
         }
 
@@ -2659,8 +2663,13 @@
           return [
             { id: 'candle', label: '蜡烛' },
             { id: 'hollow', label: '空心蜡烛' },
+            { id: 'ohlc', label: '美国线' },
+            { id: 'hlc', label: '收盘线' },
+            { id: 'columns', label: '柱状' },
+            { id: 'heikin', label: '平均 K 线' },
             { id: 'line', label: '折线' },
             { id: 'area', label: '面积' },
+            { id: 'line_markers', label: '带标记折线' },
           ];
         }
 
@@ -4338,7 +4347,17 @@
         }
 
         chartTypeLabel() {
-          return { candle: '蜡烛', hollow: '空心蜡烛', line: '折线', area: '面积' }[this.chartType] || this.chartType;
+          return {
+            candle: '蜡烛',
+            hollow: '空心蜡烛',
+            ohlc: '美国线',
+            hlc: '收盘线',
+            columns: '柱状',
+            heikin: '平均 K 线',
+            line: '折线',
+            area: '面积',
+            line_markers: '带标记折线',
+          }[this.chartType] || this.chartType;
         }
 
         /** 指标参数输入（回车 / 失焦生效）：改完重建图表 + 刷新图例。 */

@@ -24,7 +24,7 @@
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **350**（30 套）；e2e 44 → **47** 条全绿。
+- 单测 287 → **365**（32 套）；e2e 44 → **49** 条全绿。
 
 ### 画线 N 点框架（第三批）
 
@@ -34,6 +34,18 @@
   - **图层能力**：`undo / redo / canUndo / canRedo`（快照栈，默认上限 100；拖拽结束才入历史）、`update(id, patch)`（颜色 / 样式 / 文本 / 锁定 / 隐藏 / 锚点；锁定后锚点不可改）、`serialize()` v2（`{ version: 2, items }`）、`load()` 同时接受 v2 与 v1 数组并丢弃非法项；
   - 原有 4 个工具与旧 API / 旧测试行为保持不变；新增 `tests/drawing-tools.test.ts`（9 条）。
 - 本批未完成：画线对象列表 / 样式面板 / 左侧工具条组件（库组件层）与画线随 PNG 合成导出（放 E 阶段导出一起做）；示例页左侧图标条仍是旧的 4 个工具。
+
+### 图表类型注册表 + 时间工具（第四批）
+
+- **`src/chartTypes.ts`**：图表类型注册表（`registerChartType / getChartType / listChartTypes / expandTradingSeries / heikinAshiData`），`renderAs` 扩展为：
+  `candlestick / candle / hollow / ohlc / hlc / columns / heikin / line / area / line_markers`。
+  - 新增 `src/series/CandleVariantSeries.ts`（`OhlcBarSeries / HlcBarSeries / ColumnsSeries`，复用 CandlestickSeries 的列存 / 窗口 / 命中，只换落墨）并在 `registerTradingSeries` 注册；
+  - Heikin Ashi 走 `transformData`（不改调用方数据）；带标记折线走 `extraSeries`（主折线 + 散点）；
+  - `expandTradingSeries` 保留交易语义：影线量程、成交量、OHLC 提示框仍按原始 K 线算。
+- **`src/time.ts`**：`formatMarketTime / createTimeFormatter`（时区、12/24 小时制、date/time/datetime/full 四种模式）+ `createSessionCalendar`（时段边界、周末、节假日）。
+- 示例页图表类型菜单新增：美国线 / 收盘线 / 柱状 / 平均 K 线 / 带标记折线；新增 `e2e/chart-types.spec.ts`（2 条）。
+- 新增 `tests/chart-types.test.ts`（9 条）与 `tests/time.test.ts`（6 条）。
+- 本批未完成：阶梯 / 基线 / HLC 面积（需新渲染器）；**真百分比 / 指数 100 / 倒置轴**（上游 `ScaleType` 仅 linear/category/time/log，待上游扩展或数据归一化方案）；时区 / 会话日历尚未接进示例页 UI。
 
 ### 本批未完成（下一批）
 

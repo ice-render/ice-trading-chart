@@ -331,6 +331,9 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |
+| `registerChartType` / `getChartType` / `listChartTypes` / `expandTradingSeries` / `heikinAshiData` | 图表类型注册表：`renderAs` 支持 `candlestick / hollow / ohlc / hlc / columns / heikin / line / area / line_markers`；`transformData` 做数据派生、`extraSeries` 追加辅助系列（带标记折线的散点） |
+| `formatMarketTime(value, mode, { timezone, hour12, locale })` / `createTimeFormatter` | 时区感知的时间格式化（date / time / datetime / full；12/24 小时制） |
+| `createSessionCalendar({ timezone, open, close, weekdays, holidays })` | 会话日历：`stateAt(ts)` 给 open / closed / holiday，`isOpen(ts)` 判断交易时段 |
 | `DARK_TERMINAL_THEME` / `LIGHT_TERMINAL_THEME` / `resolveTerminalTheme()` | 终端主题预设与解析（一套 token 驱动图表 / 盘口 / 页面外壳） |
 | `terminalThemeToChartTheme(theme)` | 终端主题 → 图表主题（喂给 `createPaneStack({ theme })`，再经 ice-chart 的桥进引擎主题） |
 | `ZH_TERMINAL_MESSAGES` / `EN_TERMINAL_MESSAGES` / `resolveTerminalMessages()` | 文案目录（库渲染的文案：提示框四价、盘口表头、指标序列名） |
@@ -435,7 +438,7 @@ npm run build && npx http-server . -p 8102 -c-1
 | 盘口 | 表头（价格 / 数量 / 合计）+ 合计列 + 深度条；**卖盘用跌色、买盘用涨色**；中间价一行放大显示最新价与价差；下面接「最新成交」列表（价格 / 数量 / 时间） |
 | 下单面板 | 全仓 / 逐仓 / 杠杆胶囊 + 限价 / 市价选项卡 + 委托价格（USDT，带「最优价」）+ 数量（SYN）+ **按可用保证金百分比的菱形滑杆** + 杠杆滑杆 + 止盈止损 / 只减仓 + 买入做多 / 卖出做空 |
 | 账户面板 | 保证金比率 / 维持保证金 / 保证金余额（跟着持仓与杠杆走）+ 划转 / 买币 / 兑换 |
-| 图表类型 | 蜡烛 / 空心蜡烛 / 折线 / 面积（`renderAs`：只换渲染，影线量程、成交量、抬头与提示框照旧按 K 线算） |
+| 图表类型 | 蜡烛 / 空心蜡烛 / 美国线 / 收盘线 / 柱状 / 平均 K 线 / 折线 / 面积 / 带标记折线（`renderAs`：只换渲染，影线量程、成交量、抬头与提示框照旧按 K 线算） |
 | 价格轴右键菜单 | 在右侧标尺上右键：自动量程 / 线性坐标 / 对数坐标 / 百分比坐标（百分比以可见窗口第一根为基准，只改标签口径） |
 | 指标参数 | 「指标」面板里可直接改 MACD 12/26/9、RSI 14、MA(7,25)、EMA(12,26)、BOLL(20)；改完副图、图例、抬头立刻跟着走。面板已接入指标控制器：内置 23 个指标（原有 5 个 + 18 个新增）全部可开关，多个副图指标可并存于同一块 pane |
 | 左边缘图标条 | 画线工具（趋势线 / 水平线 / 垂直线 / 区间矩形 + 删除选中 / 清空）竖排在图表左边缘，选中态高亮，Esc 退出 |
