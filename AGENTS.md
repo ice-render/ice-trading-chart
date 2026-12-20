@@ -1355,3 +1355,10 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - `beginValueAxisScale` 记录 `auto`（`chart.toJSON().view.y === null`）；拖回出发点时自动量程走 `setOption(preserveView:false)+还原x`（不能 `setDomain('y', snapshot)` —— 会被 `clampAxisDomain` 夹到 fullDomain 少一档），手动量程才走快照 `setDomain('y', ..., 'zoom')`。
 - 终端 `onAxisDragEnd(event)` 用 pointerup 的 `event.clientY` 补最后一笔并取消 `viewFrame`；`src/shell/axisGestures.ts` 同口径。
 - 标尺拖拽 e2e 基准窗口要等自动量程稳定后读；还原断言允许自动量程重取整差一档（手动量程精确还原由 `tests/axisView.test.ts` 守）。
+
+## 外壳组件迁移进度（2026-12-20 第十八批）
+
+- 已迁：`createChartKeyboard`（早先批次）、`createSessionLines` / `createExtremaMarkers`（本批，挂 chrome 覆盖层：`parent: layer`、className 兼容 `session-layer` / `extreme`）。
+- 未迁：十字准星、最新价线、叠加图例、标尺手势 —— 终端页 e2e 直接依赖 `.hline/.vline/.tag.price/.tag.last/.lastline/.pane-title.legend .item` 及内部状态机；迁移时需要给这些组件加 class 覆盖选项并重排避让/磁吸/读数逻辑，作为独立批次。
+- 会话分隔线的 keys 由终端闭包给（`visibleRange()` + `poolSlice`），组件只负责分组 / 定位 / 清理；极值标记 rows 同理。
+- 内核 `ice-chart` 0.30.21：`TransformScale.ticks` 用 1/2/2.5/5 细梯子（否则百分比跨度窄时只剩 2~3 个刻度，e2e 偶发 `labels.length > 3` 失败）。

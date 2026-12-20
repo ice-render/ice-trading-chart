@@ -1290,6 +1290,9 @@
         chartView = 'basic';
         /** 顶部工具条实例（库的 `createChartToolbar`；`?toolbar=none` 时为 null）。 */
         toolbar = null;
+        /** 外壳组件（库侧 src/shell）：会话分隔线与窗口极值标记。 */
+        sessionLinesView = null;
+        extremaView = null;
         /**
          * 自定义面板的内容（名字 → 面板元素）。
          *
@@ -2357,7 +2360,6 @@
             '<span class="kv"><span data-i18n="legend.change">涨跌幅</span> <b data-k="chg">-</b></span>' +
             '<span class="kv"><span data-i18n="legend.amplitude">振幅</span> <b data-k="amp">-</b></span>' +
             '</div>' +
-            '<div class="session-layer"></div>' +
             '<div class="pane-title" data-pane="volume"></div>' +
             '<div class="pane-title" data-pane="indicator"></div>' +
             '<div class="pane-title legend" data-pane="price"></div>' +
@@ -2368,13 +2370,7 @@
             '<div class="tag price">-</div>' +
             '<div class="tag last">-</div>' +
             '<div class="tag time">-</div>' +
-            /**
-             * 可见窗口的**最高 / 最低价标记**（盘面在极值那一根上打一条短横线 + 价格）。
-             * 顺序是「文字在前、短线在后」：元素右缘贴着那一根，两者都落在它的左边 ——
-             * 价格轴在右侧，左边才是空的。
-             */
-            '<div class="extreme high"><b>-</b><i></i></div>' +
-            '<div class="extreme low"><b>-</b><i></i></div>';
+            '';
           document.getElementById('panes').appendChild(layer);
           // 横线颜色与引擎竖线共用一个来源
           document.documentElement.style.setProperty('--ruler', TerminalPage.RULER_COLOR);
@@ -2388,16 +2384,38 @@
             indicatorTitle: layer.querySelector('.pane-title[data-pane="indicator"]'),
             priceLegend: layer.querySelector('.pane-title[data-pane="price"]'),
             watermark: layer.querySelector('.watermark'),
-            sessionLayer: layer.querySelector('.session-layer'),
             hline: layer.querySelector('.hline'),
             vline: layer.querySelector('.vline'),
             lastline: layer.querySelector('.lastline'),
             ptag: layer.querySelector('.tag.price'),
             ltag: layer.querySelector('.tag.last'),
             xtag: layer.querySelector('.tag.time'),
-            extremeHigh: layer.querySelector('.extreme.high'),
-            extremeLow: layer.querySelector('.extreme.low'),
           };
+          // 会话分隔线 / 窗口极值标记改走库侧外壳组件（挂进 chrome 覆盖层，坐标同源）
+          const mainChart = () => (this.stack ? this.stack.chartOf('price') : null);
+          this.sessionLinesView = ICETradingChart.createSessionLines({
+            chart: mainChart,
+            parent: layer,
+            className: 'session-layer',
+            color: 'var(--session-line)',
+            groupOf: (key) => key.slice(0, 8),
+            getKeys: () => {
+              if (!this.sessionLines || this.chartView !== 'basic') return [];
+              const { from, to } = this.visibleRange();
+              return this.poolSlice(from, to + 1).map((row) => String(row.x));
+            },
+            span: () => this.rulerSpan(),
+          });
+          this.extremaView = ICETradingChart.createExtremaMarkers({
+            chart: mainChart,
+            parent: layer,
+            markerClass: 'extreme',
+            precision: TerminalPage.PRICE_PRECISION,
+            getRows: () =>
+              this.chartView === 'basic'
+                ? this.visibleCandles().filter((row) => row.o !== undefined && isFinite(row.h) && isFinite(row.l))
+                : [],
+          });
           this.syncChromeBox();
           this.syncDrawBar();
           if (this.chrome.priceLegend) {
@@ -3168,7 +3186,7 @@
           } else if (id === 'volumeMa') {
             this.invalidate();
           } else {
-            this.syncSessionLines(true);
+            if (this.sessionLinesView) this.sessionLinesView.refresh(true);
           }
           // 三个开关都在同一张面板里连着切，所以点完不关面板（同 setIndicator）
           void ctx;
@@ -4574,101 +4592,6 @@
         }
 
         /**
-         * 可见窗口的**最高 / 最低价标记**（盘面在极值那一根上打一条短横线 + 价格）。
-         *
-         * 口径：极值取**可见窗口**内的 K 线（不是全量）—— 窗口一动它就跟着换，这才是盘面语义。
-         * 视窗在 `paintPointer` 之外随时会变（拖动 / 缩放 / 跟随推流），所以这里自成一个签名，
-         * 挂在 `syncChrome()` 的早退**之前**（与 `syncSessionLines` 同一处理）。
-         */
-        syncExtremes() {
-          const high = this.chrome && this.chrome.extremeHigh;
-          const low = this.chrome && this.chrome.extremeLow;
-          if (!high || !low) return;
-          const chart = this.stack ? this.stack.chartOf('price') : null;
-          const plot = chart ? ICETradingChart.plotRect(chart) : null;
-          const rows = this.chartView === 'basic' ? this.visibleCandles().filter((row) => row.o !== undefined) : [];
-          if (!chart || !plot || rows.length < 2) {
-            high.style.display = 'none';
-            low.style.display = 'none';
-            this.extremeSig = '';
-            return;
-          }
-          let top = rows[0];
-          let bottom = rows[0];
-          for (const row of rows) {
-            if (row.h > top.h) top = row;
-            if (row.l < bottom.l) bottom = row;
-          }
-          const signature = `${top.x}:${top.h}|${bottom.x}:${bottom.l}|${plot.width}`;
-          if (signature === this.extremeSig) return;
-          this.extremeSig = signature;
-          const width = this.canvasBox ? this.canvasBox.width : 0;
-          const place = (node, row, value) => {
-            const x = ICETradingChart.categoryToX(chart, row.x);
-            const y = ICETradingChart.priceToY(chart, value);
-            if (x === null || y === null || !isFinite(x) || !isFinite(y)) {
-              node.style.display = 'none';
-              return;
-            }
-            node.style.display = '';
-            node.querySelector('b').textContent = TerminalPage.price(value);
-            // 右缘贴着那一根：文字与短线都落在它的左侧（价格轴在右，左侧才是空的）
-            node.style.right = `${Math.max(0, width - x)}px`;
-            node.style.top = `${y}px`;
-          };
-          place(high, top, top.h);
-          place(low, bottom, bottom.l);
-        }
-
-        /**
-         * 会话分隔线：每天第一根上画一条极淡的竖线（主流看盘软件的时间轴分隔）。
-         *
-         * 画在外壳覆盖层里 —— 也就是画在画布**上面**。颜色取到极淡（0.055），
-         * 落在 K 线上几乎看不出来；引擎没有「第二套竖线」的能力，这是当前口径。
-         */
-        syncSessionLines(force) {
-          const layer = this.chrome && this.chrome.sessionLayer;
-          if (!layer) return;
-          const chart = this.stack ? this.stack.chartOf('price') : null;
-          if (!chart || !this.sessionLines) {
-            layer.style.display = 'none';
-            // 关掉时把线**清干净**：留着虽然看不见，但 DOM 里还挂着（用例也会数出旧线）
-            layer.innerHTML = '';
-            this.sessionSig = '';
-            return;
-          }
-          const { from, to } = this.visibleRange();
-          const rows = this.poolSlice(from, to + 1);
-          const keys = [];
-          let day = '';
-          for (const row of rows) {
-            const key = String(row.x);
-            const next = key.slice(0, 8);
-            if (next !== day) {
-              day = next;
-              keys.push(key);
-            }
-          }
-          const signature = keys.join('|');
-          if (!force && signature === this.sessionSig) return;
-          this.sessionSig = signature;
-          const ruler = this.rulerSpan();
-          if (!ruler || !keys.length) {
-            layer.innerHTML = '';
-            layer.style.display = 'none';
-            return;
-          }
-          layer.innerHTML = keys
-            .map((key) => {
-              const x = ICETradingChart.categoryToX(chart, key);
-              if (x === null) return '';
-              return `<i style="left:${this.snapDevice(x)}px;top:${ruler.top}px;height:${ruler.height}px"></i>`;
-            })
-            .join('');
-          layer.style.display = 'block';
-        }
-
-        /**
          * 屏幕坐标 → 「是否落在某一格的**右侧数值标尺**上」。
          *
          * 标尺 = 绘图区右缘到画布右缘之间的那一条（引擎的 y 轴刻度就画在里面），
@@ -5184,8 +5107,8 @@
           if (!priceChart || !this.chrome) return;
           // 会话分隔线 / 极值标记**各有自己的签名**（视窗一变就变），放在几何签名早退之前 ——
           // 否则「只平移不缩放」时几何没变，这两样就停在旧窗口上（实测踩过同类问题）
-          this.syncSessionLines(force);
-          this.syncExtremes();
+          if (this.sessionLinesView) this.sessionLinesView.refresh(force);
+          if (this.extremaView) this.extremaView.refresh(force);
           const plot = ICETradingChart.plotRect(priceChart);
           if (!plot) return;
           const reading = this.readout.read();
