@@ -1,5 +1,103 @@
 # Changelog
 
+## [0.6.0] - 2026-12-20
+
+> 大版本增量（9 个批次）：指标框架与 23 个指标、画线 N 点框架与 16 个工具、图表类型注册表（9 种类型）、
+> 状态快照 / 布局存储 / 多图网格 / 对比叠加 / CSV+PNG 导出、预警引擎 / 回放控制器、交易执行层
+> （订单/持仓/止盈止损线 + Broker 适配器契约 + 逐笔成交）、i18n / 无障碍数据表 / 触屏手势 / 历史分页、
+> 工作台示例页 `examples/workbench.html`。
+> 门禁：`npm run verify` 全绿（**36 套 401 条单测**）+ **53 条 e2e** 全绿。
+
+### 新增
+
+- **指标框架**（`src/indicators/` 目录化；原 `src/indicators.ts` 降为出口，旧导出名与行为不变）：
+  - 类型：`IndicatorDescriptor / IndicatorInput / IndicatorOutput / IndicatorParamSpec`；
+  - 注册表：`registerIndicator / unregisterIndicator / getIndicator / listIndicators`（内置 5 个原指标已迁为描述符）；
+  - 控制器：`createIndicatorController`（`add / remove / toggle / setParams / setVisible / overlaySeries / paneSeries / paneAnnotation / paneAxis / paneBuild / resultOf / subscribe`），参数归一化（越界拒绝回退、整数取整、多周期列表），副图轴域支持固定 / includeZero / symmetricZero / 按可见窗口重算，多个副图指标同 pane 合并；
+  - 参数表单：`createIndicatorSettingsForm`（按 schema 自动生成，`change` 才回调）；
+  - 工具条适配：`createToolbarIndicatorHost`；
+  - 选择器：`createIndicatorPicker`（搜索 / 主图副图分组 / 勾选）；
+  - 参数模板：`createMemoryPresetStore / createLocalStoragePresetStore / captureIndicatorPreset / applyIndicatorPreset`。
+- **18 个新指标（纯函数 + 描述符）**：WMA、VWMA、SMMA、ATR、Parabolic SAR（scatter）、SuperTrend、Keltner、Donchian、Ichimoku、KDJ、Stochastic RSI、CCI、ADX/DMI、Williams %R、ROC、OBV、MFI、VWAP；内置指标合计 23 个。计算件：`rollingHighest / rollingLowest / wma / vwma / smma / trueRange / atr`。
+- **外壳组件**（`src/shell/` + `src/shell.ts` 出口）：`createChartSurface`（覆盖层对齐画布）、`createPriceLine`、`createCrosshair`、`createExtremaMarkers`、`createSessionLines`、`createSeriesLegend`、`createCountdown`、`createChartKeyboard`、`createAxisGestures`（标尺命中 / 双击自适应 / 滚轮缩放 / 拖拽缩放 / 右键 / 触摸板横向平移）。
+- **`PaneStack`**：新增 `ids`（全部 pane id）、`setPaneWeight(id, weight)`（运行中调整高度权重并重排）。
+- 示例页的键盘手势改用库组件 `createChartKeyboard`（行为不变，e2e 覆盖）。
+- **示例页「指标」面板接入控制器**：主图叠加 3 个原有项 + MACD/RSI 保持单选语义不变，新增「更多主图叠加 / 更多副图指标」两节（全部 23 个指标可开 / 关；可多个副图指标并存同一 pane）；旧字段（`macdParams / rsiPeriod / maPeriods / indicators / paneKind`）保留为控制器镜像，既有 e2e 与 `__page` 契约不变。新增 `e2e/indicators-panel.spec.ts`（3 条）。
+
+### 测试
+
+- 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
+- 单测 287 → **401**（36 套）；e2e 44 → **53** 条全绿。
+
+### 画线 N 点框架（第三批）
+
+- `src/drawing.ts` 拆为 `src/drawing/{types,tools,layer,index}.ts`（出口 `src/drawing` 不变，旧导入路径继续可用）：
+  - **工具注册表**：`registerDrawingTool / getDrawingTool / listDrawingTools / requiredPoints`；每个工具声明锚点数 + `geometry`（像素坐标 → 图元）；
+  - **16 个内置工具**：原有 `hline / vline / trend / rect` + `ray / extended / hline_ray / crossline / channel（平行通道）/ fib（回撤）/ fib_ext（扩展，3 点）/ ellipse / arrow / text / measure（涨跌幅 + 根数）/ position（多空仓位，3 点）`；
+  - **图层能力**：`undo / redo / canUndo / canRedo`（快照栈，默认上限 100；拖拽结束才入历史）、`update(id, patch)`（颜色 / 样式 / 文本 / 锁定 / 隐藏 / 锚点；锁定后锚点不可改）、`serialize()` v2（`{ version: 2, items }`）、`load()` 同时接受 v2 与 v1 数组并丢弃非法项；
+  - 原有 4 个工具与旧 API / 旧测试行为保持不变；新增 `tests/drawing-tools.test.ts`（9 条）。
+- 本批未完成：画线对象列表 / 样式面板 / 左侧工具条组件（库组件层）与画线随 PNG 合成导出（放 E 阶段导出一起做）；示例页左侧图标条仍是旧的 4 个工具。
+
+### 图表类型注册表 + 时间工具（第四批）
+
+- **`src/chartTypes.ts`**：图表类型注册表（`registerChartType / getChartType / listChartTypes / expandTradingSeries / heikinAshiData`），`renderAs` 扩展为：
+  `candlestick / candle / hollow / ohlc / hlc / columns / heikin / line / area / line_markers`。
+  - 新增 `src/series/CandleVariantSeries.ts`（`OhlcBarSeries / HlcBarSeries / ColumnsSeries`，复用 CandlestickSeries 的列存 / 窗口 / 命中，只换落墨）并在 `registerTradingSeries` 注册；
+  - Heikin Ashi 走 `transformData`（不改调用方数据）；带标记折线走 `extraSeries`（主折线 + 散点）；
+  - `expandTradingSeries` 保留交易语义：影线量程、成交量、OHLC 提示框仍按原始 K 线算。
+- **`src/time.ts`**：`formatMarketTime / createTimeFormatter`（时区、12/24 小时制、date/time/datetime/full 四种模式）+ `createSessionCalendar`（时段边界、周末、节假日）。
+- 示例页图表类型菜单新增：美国线 / 收盘线 / 柱状 / 平均 K 线 / 带标记折线；新增 `e2e/chart-types.spec.ts`（2 条）。
+- 新增 `tests/chart-types.test.ts`（9 条）与 `tests/time.test.ts`（6 条）。
+- 本批未完成：阶梯 / 基线 / HLC 面积（需新渲染器）；**真百分比 / 指数 100 / 倒置轴**（上游 `ScaleType` 仅 linear/category/time/log，待上游扩展或数据归一化方案）；时区 / 会话日历尚未接进示例页 UI。
+
+### 状态快照 / 布局 / 多图网格 / 对比 / 导出（第五批）
+
+- **`src/state.ts`**：`captureChartState / applyChartState / isChartState / cloneChartState`（上游 `toJSON / fromJSONObject` + 交易层信封；`optionPatch` 补回 formatter 等函数字段）；`createLayoutStore`（save/load/list/remove/clear，走 localStorage 或注入存储）。
+- **`src/layout.ts`**：`createChartLayout({ container, preset, cells, sync })` — 1/2/3/4/6/8 网格预设、`setGrid / setPreset / resize / syncDomains / chartOf / holderOf / destroy`；默认 `linkCharts(axis:'x')` 联动时间轴、悬停与缩放；空格子占位。
+- **`src/compare.ts`**：`buildCompareSeries(main, target, { mode: 'absolute'|'percent'|'invert', baseIndex, axisIndex, color })`（按类目对齐、缺失给 null）+ `indexTo100`。
+- **`src/export.ts`**：`exportChartCSV`（RFC 4180 转义 / 字段裁剪 / 分隔符）、`exportChartPNG`（画布 `toDataURL` + 画线 SVG 补 xmlns/viewBox 后栅格化合成，失败退回画布）、`serializeDrawingSVG`。
+- 新增 `tests/state-layout.test.ts`（12 条）。
+
+### 预警引擎 + 回放控制器（第六批）
+
+- **`src/alerts.ts`**：`createAlertEngine` — 条件 `price-cross / range(enter|exit) / change-pct(window,direction) / indicator(above|below|cross-up|cross-down, 走指标注册表) / custom(谓词)`；AND/OR 组合上限默认 5；同一根 K 默认去重（`repeatPerBar` 可开）；`check(candles)` 返回本次触发并写日志、抛 `onTrigger`、调用 `notifiers`；适配器 `createBrowserNotificationNotifier` / `createWebhookNotifier`；构造糖 `priceCross / rangeAlert / changePctAlert / indicatorAlert`。
+- **`src/replay.ts`**：`createReplayController` — 在不可变历史数据上移动光标，`slice()` 产出截断到光标的 `TradingSeriesOption`；`play / pause / toggle / step / setSpeed(0.5~50) / seek(下标|类目 key|Date) / reset`；状态 `idle|playing|paused|finished`；计时器可注入（`scheduler`）；`onBar / onStateChange / subscribe`。
+- 预警线 / 回放条等 UI 面板尚未做（库核心已就绪）；示例页未接预警面板与回放。
+- 新增 `tests/alerts-replay.test.ts`（8 条）。
+
+### 交易执行层（第七批）
+
+- **`src/trading.ts`**：
+  - 纯函数：`unrealizedPnl / positionMargin / positionRoe / liquidationPrice / estimatedMargin / snapToTick`；
+  - `BrokerAdapter` 契约（`placeOrder / modifyOrder / cancelOrder / closePosition / modifyPosition` 全可选）；
+  - `createTradeLayer`：订单线 / 持仓线 / 止损 / 止盈线（HTML 覆盖层，对齐画布，可拖拽改价、tick 吸附、回调 `modifyOrder / modifyPosition` + `onAction`）、成交标记（右缘小三角）、`setData / upsertOrder / removeOrder / upsertPosition / removePosition / setFills / lines / refresh / destroy`；
+  - `createTradeTape`：逐笔成交列表（`push / setData / clear / list / destroy`，新数据在前、按方向着色、上限裁剪、`formatMarketTime` 时间列）。
+- 新增 `tests/trading.test.ts`（9 条）。
+- 本批未做：示例页的下单面板 / 撮合模拟尚未改走适配器与新交易层（页面仍自带模拟）。
+
+### 工程化：i18n / 无障碍 / 触屏 / 数据契约（第八批）
+
+- **`src/i18n.ts`**：locale 注册表（zh / zh-TW / en / ja / ko / es / ar / he），`registerLocale / resolveLocale / getLocale / listLocales / isRtlLocale / applyLocale / messagesForLocale`；前缀 / 繁体解析、RTL 标记、`applyLocale` 写 `lang / dir`。
+- **`src/a11y.ts`**：`createA11yDataTable` — 把上游 `getDataTable()` 渲染为真实 `<table>`（caption / thead / tbody，最多 `maxRows` 行）。
+- **`src/touch.ts`**：`createTouchGestures` — 双指捏合 `onPinch(factor, info)` + 双指平移 `onPan(dx, dy, info)`；第二指落下即建立基线、只统计 touch 指针、抬起重置。
+- **`src/datafeed.ts`**：`TradingDataProvider` 契约（`loadHistory / subscribeBars / subscribeDepth / searchSymbols`）+ `createHistoryPager`（首页 / 翻页去重 / 并发保护 / `maxBars` 裁剪 / 游标推进 / reset）。
+- 新增 `tests/engineering.test.ts`（7 条）。
+
+### 示例页接线：workbench.html（第九批）
+
+- 新增 `examples/workbench.html`（单类 `WorkbenchPage`，符合示例页写法棘轮）：4 图网格（`createChartLayout` + `setPreset('1'|'2'|'4'|'8')`）、
+  `buildCompareSeries` 对比叠加、`captureChartState / applyChartState` + `createLayoutStore` 保存/恢复、`exportChartCSV` / `exportChartPNG`（真实浏览器下含画线 SVG 合成）、
+  `createAlertEngine` 价格穿越触发 + 日志、`createReplayController` 回放（按帧刷新 c1 + 暂停）。
+- 新增 `e2e/workbench.spec.ts`（3 条）；示例冒烟目录驱动自动覆盖新页面（+1 条）。
+- 内核 `ice-chart` 真百分比 / 指数 100 / 倒置轴评估：`ScaleType` 仅 `linear/category/time/log`，新增需在上游 `scale` 工厂 + 轴刻度 + 类型联合三处扩展并跟版 dist；本批未动上游，留待专门的内核批次（或数据归一化方案）。
+
+### 本批未完成（下一批）
+
+- `examples/terminal.html` 的十字准星 / 价签 / 图例 / 极值 / 会话线 / 标尺手势整体迁移到 `src/shell/*`（目前只在库模块层，示例页仍用自绘实现；键盘已迁）；
+- 新指标的参数编辑表单 / 模板 UI 尚未挂进示例页（库侧 `createIndicatorSettingsForm` / `createIndicatorPicker` / preset store 已就绪）；
+- Volume Profile、Pivot Points（依赖会话边界，放到时间/日历阶段）；
+- 动态增删副图（`PaneStack` 目前只支持建栈时声明 + 调权重）。
+
 ## [0.5.0] - 2026-09-29
 
 > 全面对齐合约盘面（盘口 / 抬头 / 图例 / 周期条 / 底部页签 / 行情条），并新增两块库能力：

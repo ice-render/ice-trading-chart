@@ -6,6 +6,7 @@ import { formatPrice } from './format';
 import { DEFAULT_NUMBER_FORMAT } from './messages';
 import type { TerminalMessages, TerminalNumberFormat, TerminalVolumeFormat } from './messages';
 import { CANDLESTICK_TYPE, registerTradingSeries } from './register';
+import { expandTradingSeries } from './chartTypes';
 import { createOhlcTooltipFormatter } from './tooltip';
 import type { CandleLabels, OhlcTooltipOptions } from './tooltip';
 import { buildVolumeSeries, collectVolumes, computeVolumeRange, volumeAxisIndexOf } from './volume';
@@ -70,25 +71,22 @@ function isCandle(series: SeriesOption | undefined): series is TradingSeriesOpti
   return !!series && (series.type === CANDLESTICK_TYPE || !!(series as TradingSeriesOption).renderAs);
 }
 
-/** 按 `renderAs` 把 K 线系列换成引擎内置的折线 / 面积（语义不动）。 */
+/**
+ * 按 `renderAs` 把 K 线系列展开成真正渲染的系列（语义不动）。
+ *
+ * 具体映射在 `chartTypes.ts` 的注册表里：烛台 / 空心 / OHLC 美国线 / HLC 收盘线 / 柱状 /
+ * Heikin Ashi / 折线 / 面积 / 带标记折线（主折线 + 散点）。非 K 线系列原样透传。
+ */
 function renderSeriesList(seriesList: TradingSeriesOption[]): SeriesOption[] {
-  return seriesList.map((series) => {
-    if (!isCandle(series)) return series as SeriesOption;
-    const renderAs = series.renderAs;
-    /**
-     * K 线（**最终仍是 candlestick**）默认开列存：ice-chart 0.30 起 `virtual` 对自定义系列
-     * 也成立 —— 不建「每根一个 `DataPoint`」的数组（10 万根省 5~6MB、100 万根省 50MB 量级），
-     * 原始数据仍按引用保留（提示框的 `params.data`、本包自己的字段解析都照旧），
-     * 像素缓存也照旧。用户显式写 `virtual: false` 时不覆盖。
-     *
-     * `renderAs: 'line'/'area'` **不加**这个默认：那会把系列变成引擎内置的数值列系列，
-     * 而类目轴（时间字符串）不吃数值列那条路（会显式报错）—— 要列存得用户自己声明。
-     */
-    if (!renderAs || renderAs === CANDLESTICK_TYPE) {
-      return { ...series, virtual: series.virtual !== false } as SeriesOption;
+  const out: SeriesOption[] = [];
+  for (const series of seriesList) {
+    if (!isCandle(series)) {
+      out.push(series as SeriesOption);
+      continue;
     }
-    return { ...series, type: renderAs } as SeriesOption;
-  });
+    out.push(...expandTradingSeries(series));
+  }
+  return out;
 }
 
 /** 只补没写的 min / max，用户显式给的那一侧不动。 */

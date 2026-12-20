@@ -53,7 +53,7 @@ export interface CandleDatum {
  * `line` / `area` 走引擎内置的折线 / 面积系列（读收盘价），价格轴、成交量、提示框都不受影响 ——
  * 切换图表类型不该让用户丢掉任何读数。
  */
-export type CandleRenderType = 'candlestick' | 'line' | 'area';
+export type CandleRenderType = 'candlestick' | 'line' | 'area' | 'hollow' | 'ohlc' | 'hlc' | 'columns' | 'heikin' | 'line_markers';
 
 export interface TradingSeriesOption extends SeriesOption, CandleFieldOptions {
   /** 涨跌配色。 */

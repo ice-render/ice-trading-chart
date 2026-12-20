@@ -1258,3 +1258,86 @@ e2e 用 **8102**（家族端口表在 `ice-render/AGENTS.md`，新增仓先登�
 npm run verify       # types:check → build → jest
 npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 ```
+
+## 指标框架与外壳组件（2026-12-20 起）
+
+- **指标注册表**：`src/indicators/{types,registry,builtin,movingAverages,volatility,momentum,volume,controller,form,picker,presets,toolbar}.ts`；
+  `src/indicators.ts` 只做出口。新增指标 = 写纯函数 + 描述符 + 单测，**不要**再往示例页硬编码 option 构造。
+- 控制器是**声明式**的：它不直接改图表，只产出 `overlaySeries / paneBuild`；宿主在 `onChange` 里刷新（与 PaneStack 取值函数模型一致）。
+  参数非法一律**拒绝回退旧值**（不静默夹取）；多周期参数用 `numbers` 类型。
+- 指标输出 `style` 支持 `line | histogram | area | scatter`；副图轴域规则在描述符 `axis`（`min/max/includeZero/padding/symmetricZero`）。
+- **外壳组件**（`src/shell/`）：`surface.ts` 的 `createChartSurface` 负责覆盖层对齐画布（不要再用 `inset:0` 直接贴容器 —— 有 padding 会错位）；
+  `createChartKeyboard` 已由示例页使用；其余组件在库模块层，示例页逐项迁移时保持既有 e2e 行为不变。
+- 本批测试：`tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`。
+
+### 示例页的指标面板与控制器（2026-12-20 第二批）
+
+- `examples/terminal.html` 的 `initIndicators()` 在 `mount()` 里建控制器（在 stack / readout / drawing 之后、mountFeed 之前），
+  初始 5 个实例（ma/ema/boll/macd/rsi）按旧默认状态装入；之后 `stack.refresh({ preserveView: true })` 刷一次。
+- **旧字段是镜像**：`onIndicatorChange → syncIndicatorMirrors()` 把控制器状态抄回 `macdParams / rsiPeriod / maPeriods /
+  emaPeriods / bollPeriod / indicators / paneKind`；`__page` 契约与既有 e2e 依赖这些字段，不要删。
+- 开关唯一入口 `setIndicator(id, next, ctx)`：macd/rsi 保持单选（`setVisible` 互斥）；其它叠加/副图指标走 `toggle / add / setVisible`。
+  面板行属性：原有项 `data-ind`（ma/ema/boll）与 `data-pane`（macd/rsi）不动；新增叠加 `data-ind`、新增副图 `data-study`。
+- 参数输入 `onPanelInput` 批量写控制器时用 `indicatorSyncing = true` 静默，最后 `onIndicatorChange()` 统一刷新一次；
+  MACD 慢线 ≤ 快线时补成 `fast + 1`。
+- 副图图例 `renderPaneTitles`：MACD / RSI 单指标保持旧文案格式（e2e 依赖 `MACD6 26 9`）；其它走通用「名称 参数 各序列值」。
+
+## 画线工具（2026-12-20 第三批起）
+
+- 目录 `src/drawing/{types,tools,layer,index}.ts`；`src/drawing.ts` 已删除（`./drawing` 解析到目录 index）。
+- **加工具 = `registerDrawingTool({ kind, title, points, geometry })`**；`geometry` 收到的是**像素坐标**的锚点 + `ctx.plot`，
+  返回 `DrawingPrimitive[]`（line/rect/ellipse/path/text）；射线/直线用 `clipLine(p0, p1, plot, 'ray'|'extended')` 裁到绘图区。
+- 内置 16 个工具；`requiredPoints(kind)` 从注册表读。三点工具（channel / fib_ext / position）的交互模式会等第三次点击才成形。
+- 图层：撤销/重做是整份快照栈（拖拽**结束**才 push 一次）；`update()` 锁定时拒绝改锚点；`serialize()` 出 v2，
+  `dump()` 仍返回数组（旧契约）；`load()` 兼容数组 / v2。
+- 现有 `tests/drawing.test.ts`（旧 4 工具 14 条）必须保持全绿；新能力在 `tests/drawing-tools.test.ts`（9 条）。
+- 画线仍在 **SVG 覆盖层**：不随 canvas `toDataURL` 导出（PNG 合成留给 E 阶段）。
+
+## 图表类型注册表与时间工具（2026-12-20 第四批起）
+
+- `src/chartTypes.ts` 自注册内置类型；`chart.ts` 的 `renderSeriesList` 只做 `isCandle ? expandTradingSeries : 原样`。
+- 自定义渲染类型（`ohlc_bars / hlc_bars / columns`）继承 `CandlestickSeries`，复用私有列存要经 `(this as any).columns()` /
+  `visibleRange()` / `beginDraw()/endDraw()` —— 与基类实现绑定，改 CandlestickSeries 的列存/生命周期时要同步看变体。
+- 内置 `line / area` **不能**挂 `virtual`（类目轴 + 数值列冲突）；自定义类型默认 `virtual: true`（与旧 candlestick 一致）。
+- `heikinAshiData` 产出新数组（不改调用方数据）；提示框 formatter 仍持原始 seriesOption —— HA 下读数/提示框口径差异已知，后续统一。
+- `src/time.ts` 只用 `Intl.DateTimeFormat`（`hourCycle` 走 any 断言，兼容旧 lib 定义）；会话日历用 `formatToParts` 拼 `YYYY-MM-DD` 后算星期。
+
+## 状态 / 网格 / 对比 / 导出（2026-12-20 第五批起）
+
+- `src/state.ts`：快照是 `{ version:1, chart: 上游 toJSON(), meta:{symbol,interval,theme,language,drawings,...} }`；
+  还原走 `chart.fromJSONObject(clone, { optionPatch })`（函数字段已剥离，宿主必须自己给 patch）。
+- `src/layout.ts`：每格一个 `createTradingChart`；默认 `linkCharts(charts,{axis:'x',hover,zoom,brush})`；
+  `syncDomains()` 用 `chart.silent(() => setDomain)` 防联动回环（与 panes.ts 同一手法）。
+- `src/export.ts`：`exportChartPNG` 依赖真实浏览器 Image/canvas（jsdom 测 `serializeDrawingSVG` 与无画线退路）。
+- 这批模块都只吃公开导出面，**未动上游**。
+
+## 预警与回放（2026-12-20 第六批起）
+
+- `src/alerts.ts`：条件评估用相邻两根（`bars[index-1]` 与 `bars[index]`）判穿越，去重键 = alertId + 当前根 `x`；
+  指标条件走 `getIndicator` + `buildIndicatorInput`（同一份 compute），缓存按 `id+params+key` 存。
+  新增条件类型时：改 `AlertCondition` 联合 + `evaluateCondition` + `describeCondition` 三处。
+- `src/replay.ts`：`slice()` 只切 `data`（其余字段沿用源对象），不修改源；`seek` 到最后一根会把状态置 `finished`；
+  `scheduler` 可注入（测试用假计时器），播放步间隔 = `stepMs / speed`（最小 1ms）。
+- 测试：`tests/alerts-replay.test.ts`（8 条）。
+
+## 交易执行层（2026-12-20 第七批起）
+
+- `src/trading.ts` 不碰撮合/账户业务：所有拖拽改价只回调 `adapter.modifyOrder / modifyPosition` 与 `onAction`，状态仍由调用方 `setData / upsert*` 回灌。
+- 拖拽在 `window` 上监听 pointermove/up（指针移出线也能连续拖）；拖回出发价不调适配器；`tickSize` 吸附用 `snapToTick`。
+- 交易层 `zIndex = 5`（压过画线层 2 / 准星 4），覆盖层 `pointer-events: none`，只有线本身吃事件。
+- 测试色值断言同时接受 hex 与 rgb（jsdom 与浏览器归一化不同，实测踩到）。
+
+## 工程化模块（2026-12-20 第八批起）
+
+- `src/i18n.ts` 只登记 locale 元数据与文案映射；新增语言：`registerLocale({ code, label, dir, intlLocale, messages })`，文案回退英文。
+- `src/a11y.ts` 调上游 `chart.getDataTable({ maxDataNodesPerSeries })`（失败时安全给空表）；表格可重建不监听事件，宿主在视图变化后调 `refresh()`。
+- `src/touch.ts` 是纯手势识别（不直接碰图表）；第二指 pointerdown 时重置基线；mouse 指针默认忽略。
+- `src/datafeed.ts` 的 `createHistoryPager` 只在 `loadMore` 时向更早翻页；`maxBars` 裁剪保留**最近**的一段；`loadMore` 并发调用直接返回 0。
+- 测试：`tests/engineering.test.ts`（7 条）。
+
+## 示例页 workbench（2026-12-20 第九批起）
+
+- `examples/workbench.html` 是库新能力的集成展示页（多图网格 / 对比 / 布局存取 / CSV+PNG / 预警 / 回放），
+  遵守示例页棘轮：单类 `WorkbenchPage`、字段 → 构造 → 方法、无模块级 function/let、`window.__wb` 供 e2e 读取。
+- `exportChartPNG` 在该页真实浏览器环境下验证了「画布 + 画线 SVG 合成」；单测只覆盖 `serializeDrawingSVG`。
+- 上游 `ScaleType` 扩展（真百分比 / 指数 / 倒置）评估结论：需动 `ice-chart/src/scale` + 轴 + 类型联合并重新构建上游 dist，留待内核批次。

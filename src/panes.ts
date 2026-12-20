@@ -111,6 +111,8 @@ export interface PaneToolbarSlot {
 export interface PaneStack {
   /** 各 pane 的图表实例，顺序与传入的 specs 一致。 */
   charts: ICEChart[];
+  /** 全部 pane id（按传入顺序，含当前被隐藏的）。 */
+  readonly ids: string[];
   chartOf(id: string): ICEChart | null;
   /**
    * 某一格的容器元素（`position: relative`）。
@@ -149,6 +151,8 @@ export interface PaneStack {
    * 视图切换用（示例页的「基本版 ↔ 深度图」）：比重建整摞 pane 便宜得多 ——
    * 重建会把缩放窗口与画线一起丢掉。
    */
+  /** 调整某一块 pane 的高度权重（其余块按各自权重分摊剩余高度）；没有这个 id 返回 false。 */
+  setPaneWeight(id: string, weight: number): boolean;
   setPaneVisible(id: string, visible: boolean): void;
   /** 某一块 pane 当前是否可见（默认都可见）。 */
   isPaneVisible(id: string): boolean;
@@ -500,6 +504,18 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
    * ③ **重**建联动（隐藏的块不参与，否则类目域会被写进数值轴）；
    * ④ 把剩下的块重新求值一遍（`alignAxes` 的档数是按绘图区高度反推的，高度变了必须重算）。
    */
+  const setPaneWeight = (id: string, weight: number) => {
+    const entry = created.find((item) => item.spec.id === id);
+    if (!entry) return false;
+    const next = Number(weight);
+    entry.spec.weight = isFinite(next) && next > 0 ? next : 0.0001;
+    layoutPanes();
+    for (const item of created) {
+      if (isPaneVisible(item.spec.id) && plotHeightOf(item) > 0) applyPane(item);
+    }
+    return true;
+  };
+
   const setPaneVisible = (id: string, visible: boolean) => {
     const entry = created.find((item) => item.spec.id === id);
     if (!entry) return;
@@ -592,6 +608,9 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
 
   return {
     charts,
+    get ids() {
+      return created.map((entry) => entry.spec.id);
+    },
     chartOf: (id: string) => {
       const found = created.find((entry) => entry.spec.id === id);
       return found ? found.chart : null;
@@ -604,6 +623,7 @@ export function createPaneStack(container: HTMLElement, specs: PaneSpec[], optio
     refresh,
     setTheme,
     setPaneOption,
+    setPaneWeight,
     setPaneVisible,
     isPaneVisible,
     setToolbar,

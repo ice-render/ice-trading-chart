@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>工作台 · 多图 / 对比 / 导出 / 预警 / 回放</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #0b0e11; color: #eaecef; font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", sans-serif; }
+    .top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 12px; border-bottom: 1px solid #2b3139; }
+    .top h1 { font-size: 14px; margin: 0 12px 0 0; color: #f0b90b; }
+    button { background: #1e2329; color: #eaecef; border: 1px solid #2b3139; border-radius: 4px; padding: 4px 10px; cursor: pointer; font: inherit; }
+    button:hover { border-color: #f0b90b; color: #f0b90b; }
+    button.on { border-color: #f0b90b; color: #f0b90b; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 0; height: calc(100vh - 50px); }
+    #grid { min-height: 420px; padding: 4px; background: #0b0e11; }
+    .side { display: flex; flex-direction: column; border-left: 1px solid #2b3139; min-height: 0; overflow: auto; padding: 8px; gap: 8px; }
+    .card { border: 1px solid #2b3139; border-radius: 4px; padding: 8px; background: #12161c; }
+    .card h2 { font-size: 12px; margin: 0 0 6px; color: #848e9c; font-weight: 600; }
+    #csv-preview { max-height: 120px; overflow: auto; margin: 0; font: 10px/1.4 ui-monospace, Menlo, monospace; color: #b7bdc6; white-space: pre; }
+    #png-preview { max-width: 100%; display: block; border: 1px solid #2b3139; }
+    #alerts-log div { font: 11px/1.6 ui-monospace, Menlo, monospace; color: #f0b90b; }
+    .status { font: 11px/1.5 ui-monospace, Menlo, monospace; color: #848e9c; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <h1>工作台</h1>
+    <button type="button" data-count="1">1 图</button>
+    <button type="button" data-count="2">2 图</button>
+    <button type="button" data-count="4" class="on">4 图</button>
+    <button type="button" data-count="8">8 图</button>
+    <button type="button" data-action="compare">添加对比</button>
+    <button type="button" data-action="save">保存布局</button>
+    <button type="button" data-action="restore">恢复布局</button>
+    <button type="button" data-action="csv">导出 CSV</button>
+    <button type="button" data-action="png">导出 PNG</button>
+    <button type="button" data-action="alert">预警测试</button>
+    <button type="button" data-action="replay">回放</button>
+  </div>
+  <div class="layout">
+    <div id="grid"></div>
+    <aside class="side">
+      <div class="card"><h2>状态</h2><div id="status" class="status">就绪</div></div>
+      <div class="card"><h2>预警日志</h2><div id="alerts-log"></div></div>
+      <div class="card"><h2>CSV 预览</h2><pre id="csv-preview"></pre></div>
+      <div class="card"><h2>PNG 预览</h2><img id="png-preview" alt="导出预览" /></div>
+    </aside>
+  </div>
+  <script src="../node_modules/ice-render/dist/index.umd.js"></script>
+  <script src="../node_modules/@damoqiongqiu/ice-chart/dist/index.umd.js"></script>
+  <script src="../dist/index.umd.js"></script>
+  <script>
+    class WorkbenchPage {
+      symbols = ['SYN', 'BTC', 'ETH', 'SOL'];
+      data = {};
+      layout = null;
+      compareAdded = false;
+      alertEngine = null;
+      replay = null;
+      store = null;
+      statusEl = null;
+
+      constructor() {
+        this.mount();
+      }
+
+      makeCandles(symbol, base, phase) {
+        const out = [];
+        const start = Date.UTC(2026, 11, 15, 0, 0, 0);
+        for (let i = 0; i < 80; i++) {
+          const wave = Math.sin((i + phase) / 6) * base * 0.012 + (Math.random() - 0.5) * base * 0.002;
+          const o = base + wave + (Math.random() - 0.5) * base * 0.002;
+          const c = o + (Math.random() - 0.48) * base * 0.006;
+          out.push({
+            x: `D${i + 1}`,
+            at: start + i * 300000,
+            o,
+            c,
+            l: Math.min(o, c) - Math.random() * base * 0.002,
+            h: Math.max(o, c) + Math.random() * base * 0.002,
+            v: 500 + Math.round(Math.random() * 500),
+          });
+        }
+        return out;
+      }
+
+      optionFor(symbol) {
+        return {
+          legend: { show: false },
+          animation: { enabled: false },
+          xAxis: { type: 'category' },
+          yAxis: { position: 'right' },
+          series: [{ id: 'k', type: 'candlestick', name: symbol, data: this.data[symbol].slice() }],
+        };
+      }
+
+      setStatus(text) {
+        this.statusEl.textContent = text;
+        this.statusEl.dataset.state = text;
+      }
+
+      mount() {
+        this.symbols.forEach((symbol, index) => {
+          const base = [42000, 42010, 41995, 42005][index];
+          this.data[symbol] = this.makeCandles(symbol, base, index * 7);
+        });
+        this.store = ICETradingChart.createLayoutStore();
+        this.alertEngine = ICETradingChart.createAlertEngine();
+        this.statusEl = document.getElementById('status');
+        const cells = this.symbols.map((symbol, index) => ({
+          id: `c${index + 1}`,
+          option: () => ({ ...this.optionFor(symbol), series: [{ id: 'k', type: 'candlestick', name: symbol, data: this.data[symbol].slice() }] }),
+        }));
+        this.layout = ICETradingChart.createChartLayout({
+          container: document.getElementById('grid'),
+          preset: '4',
+          cells,
+          sync: true,
+        });
+        this.bind();
+        window.__wb = this;
+      }
+
+      bind() {
+        document.querySelector('.top').addEventListener('click', (event) => {
+          const button = event.target.closest ? event.target.closest('button') : null;
+          if (!button) return;
+          const count = button.getAttribute('data-count');
+          if (count) return this.setCount(count, button);
+          const action = button.getAttribute('data-action');
+          if (action === 'compare') return this.addCompare();
+          if (action === 'save') return this.saveLayout();
+          if (action === 'restore') return this.restoreLayout();
+          if (action === 'csv') return this.exportCsv();
+          if (action === 'png') return this.exportPng();
+          if (action === 'alert') return this.testAlert();
+          if (action === 'replay') return this.toggleReplay(button);
+          return undefined;
+        });
+      }
+
+      setCount(count, button) {
+        this.layout.setPreset(count);
+        for (const node of document.querySelectorAll('.top [data-count]')) node.classList.toggle('on', node === button);
+        this.setStatus(`布局 ${this.layout.dims().rows}×${this.layout.dims().cols}`);
+      }
+
+      addCompare() {
+        if (this.compareAdded) return;
+        const chart = this.layout.chartOf('c1');
+        const result = ICETradingChart.buildCompareSeries(
+          { id: 'k', type: 'candlestick', data: this.data.SYN },
+          { id: 't', type: 'candlestick', name: 'BTC 对比', data: this.data.BTC },
+          { mode: 'absolute', name: 'BTC 对比', color: '#a78bfa' }
+        );
+        if (!chart || !result) return;
+        const option = chart.getOption();
+        option.series = (option.series || []).concat([result.series]);
+        chart.setOption(option, { animate: false, preserveView: true });
+        this.compareAdded = true;
+        this.setStatus('已添加 BTC 对比');
+      }
+
+      captureLayout() {
+        return {
+          charts: this.layout.charts.map((chart, index) =>
+            ICETradingChart.captureChartState(chart, { symbol: this.symbols[index], interval: '5m' })
+          ),
+          grid: this.layout.dims(),
+        };
+      }
+
+      saveLayout() {
+        const saved = this.store.save('workbench', this.captureLayout());
+        this.setStatus(saved ? '布局已保存' : '保存失败');
+      }
+
+      restoreLayout() {
+        const saved = this.store.load('workbench');
+        if (!saved) return this.setStatus('没有已保存的布局');
+        saved.charts.forEach((state, index) => {
+          const chart = this.layout.charts[index];
+          if (chart) ICETradingChart.applyChartState(chart, state);
+        });
+        this.setStatus('布局已恢复');
+      }
+
+      exportCsv() {
+        const csv = ICETradingChart.exportChartCSV({ id: 'k', type: 'candlestick', data: this.data.SYN });
+        this.csvText = csv;
+        document.getElementById('csv-preview').textContent = csv.split('\r\n').slice(0, 6).join('\n');
+        this.setStatus(`CSV ${csv.split('\r\n').length - 1} 行`);
+      }
+
+      exportPng() {
+        const chart = this.layout.chartOf('c1');
+        if (!chart) return;
+        const svg = document.querySelector('.ice-shell-layer svg');
+        ICETradingChart.exportChartPNG(chart, { drawings: svg || null }).then((url) => {
+          this.lastPng = url;
+          document.getElementById('png-preview').src = url;
+          this.setStatus(url && url.indexOf('data:image/') === 0 ? 'PNG 已导出' : 'PNG 导出失败');
+        });
+        this.setStatus('PNG 导出中…');
+      }
+
+      testAlert() {
+        const data = this.data.SYN.slice();
+        const last = data[data.length - 1];
+        const threshold = last.c + 0.5;
+        const record = this.alertEngine.add({ name: '突破预警', conditions: [ICETradingChart.priceCross(threshold, 'up')] });
+        const next = {
+          x: `D${data.length + 1}`,
+          at: last.at + 300000,
+          o: last.c,
+          c: last.c + 1,
+          l: last.c - 0.5,
+          h: last.c + 1.2,
+          v: 900,
+        };
+        data.push(next);
+        this.data.SYN = data;
+        const chart = this.layout.chartOf('c1');
+        if (chart) chart.setOption(this.optionFor('SYN'), { animate: false, preserveView: true });
+        const triggered = this.alertEngine.check({ id: 'k', type: 'candlestick', data });
+        const log = document.getElementById('alerts-log');
+        for (const entry of triggered) {
+          const row = document.createElement('div');
+          row.dataset.alert = entry.alertId;
+          row.textContent = `${entry.name} @ ${ICETradingChart.formatPrice(entry.price, 2)}`;
+          log.appendChild(row);
+        }
+        this.setStatus(record && triggered.length ? '预警已触发' : '预警已添加（未触发）');
+      }
+
+      toggleReplay(button) {
+        if (!this.replay) {
+          const source = { id: 'k', type: 'candlestick', data: this.data.SYN.slice() };
+          this.replay = ICETradingChart.createReplayController({
+            source,
+            startIndex: 0,
+            speed: 4,
+            stepMs: 300,
+            onBar: (slice, index, state) => {
+              const chart = this.layout.chartOf('c1');
+              if (chart) chart.setOption({ ...this.optionFor('SYN'), series: [{ id: 'k', type: 'candlestick', name: 'SYN', data: slice.data.slice() }] }, { animate: false, preserveView: false });
+              this.setStatus(`回放 ${index + 1}/${slice.data.length} (${state})`);
+            },
+            onStateChange: (event) => {
+              if (event.state === 'finished' || event.state === 'paused') button.classList.remove('on');
+            },
+          });
+        }
+        const state = this.replay.state();
+        if (state === 'playing') {
+          this.replay.pause();
+          button.classList.remove('on');
+          return;
+        }
+        this.replay.play();
+        button.classList.add('on');
+      }
+    }
+
+    new WorkbenchPage();
+  </script>
+</body>
+</html>

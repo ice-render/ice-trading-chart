@@ -83,18 +83,69 @@ export type {
   RealtimeTopic,
 } from './realtime/hub';
 export {
+  BOLL_INDICATOR,
+  BUILTIN_INDICATORS,
+  EMA_INDICATOR,
+  MA_INDICATOR,
+  MACD_INDICATOR,
+  RSI_INDICATOR,
   bollinger,
+  buildIndicatorInput,
   closeSeries,
+  applyIndicatorPreset,
+  captureIndicatorPreset,
+  createIndicatorController,
+  createIndicatorPicker,
+  createIndicatorSettingsForm,
+  createLocalStoragePresetStore,
+  createMemoryPresetStore,
   createMacdPaneOption,
   createOverlaySeries,
   createRsiPaneOption,
+  createToolbarIndicatorHost,
+  defaultIndicatorParams,
   ema,
+  getIndicator,
+  hasIndicator,
+  listIndicatorDescriptors,
+  listIndicators,
   macd,
   macdRange,
+  registerBuiltinIndicators,
+  registerIndicator,
+  resolveIndicatorParams,
   rsi,
   seriesData,
   sma,
   stdev,
+  unregisterIndicator,
+} from './indicators';
+export type {
+  IndicatorAxisSpec,
+  IndicatorColorKey,
+  IndicatorController,
+  IndicatorControllerOptions,
+  IndicatorControllerState,
+  IndicatorDescriptor,
+  IndicatorGuide,
+  IndicatorInput,
+  IndicatorInstance,
+  IndicatorOutput,
+  IndicatorPaneBuild,
+  IndicatorParamSpec,
+  IndicatorPicker,
+  IndicatorPickerOptions,
+  IndicatorPreset,
+  IndicatorPresetStore,
+  StorageLike,
+  IndicatorParamType,
+  IndicatorParamValue,
+  IndicatorParams,
+  IndicatorSeriesSpec,
+  OverlaySpec,
+  Series,
+  SeriesDataOptions,
+  ToolbarIndicatorHostOptions,
 } from './indicators';
 export {
   axisTickCount,
@@ -106,7 +157,16 @@ export {
 } from './panes';
 export type { PaneSpec, PaneStack, PaneStackOptions } from './panes';
 export type { PaneToolbarSlot } from './panes';
-export { createDrawingLayer, DRAWING_KINDS } from './drawing';
+export {
+  createDrawingLayer,
+  clipLine,
+  clipSegmentToBox,
+  DRAWING_KINDS,
+  getDrawingTool,
+  listDrawingTools,
+  registerDrawingTool,
+  requiredPoints,
+} from './drawing';
 export { createOrderBook } from './orderBook';
 export type { OrderBook, OrderBookData, OrderBookLevel, OrderBookOptions } from './orderBook';
 export { createChartToolbar, TOOLBAR_ICONS } from './toolbar';
@@ -122,10 +182,17 @@ export type {
 } from './toolbar';
 export type {
   Drawing,
+  DrawingDefinition,
+  DrawingDocument,
+  DrawingGeometryBuilder,
+  DrawingGeometryContext,
   DrawingKind,
   DrawingLayer,
   DrawingLayerOptions,
   DrawingPoint,
+  DrawingPrimitive,
+  DrawingPrimitiveBase,
+  DrawingStyle,
 } from './drawing';
 export { DEFAULT_PRICE_PRECISION, formatPct, formatPctFixed, formatPrice, formatSigned, formatVolume } from './format';
 export { amplitudePct } from './metrics';
@@ -161,3 +228,201 @@ export type {
   TradingSeriesOption,
   VolumeOption,
 } from './types';
+
+// 指标第一档（纯函数与描述符）
+export {
+  ADX_INDICATOR,
+  ATR_INDICATOR,
+  CCI_INDICATOR,
+  DONCHIAN_INDICATOR,
+  ICHIMOKU_INDICATOR,
+  KDJ_INDICATOR,
+  KELTNER_INDICATOR,
+  MFI_INDICATOR,
+  OBV_INDICATOR,
+  PSAR_INDICATOR,
+  ROC_INDICATOR,
+  SMMA_INDICATOR,
+  STOCHRSI_INDICATOR,
+  SUPERTREND_INDICATOR,
+  VWAP_INDICATOR,
+  VWMA_INDICATOR,
+  WILLR_INDICATOR,
+  WMA_INDICATOR,
+  adx,
+  atr,
+  cci,
+  donchian,
+  ichimoku,
+  kdj,
+  keltner,
+  mfi,
+  obv,
+  psar,
+  roc,
+  rollingHighest,
+  rollingLowest,
+  smma,
+  stochRsi,
+  superTrend,
+  trueRange,
+  vwap,
+  vwma,
+  williamsR,
+  wma,
+} from './indicators';
+export type { AdxResult, IchimokuResult, KdjResult } from './indicators';
+
+// 时间工具（时区 / 会话日历）
+export { createSessionCalendar, createTimeFormatter, formatMarketTime } from './time';
+export type { MarketTimeMode, MarketTimeOptions, SessionCalendar, SessionCalendarOptions, SessionState } from './time';
+
+// 图表类型注册表
+export {
+  expandTradingSeries,
+  getChartType,
+  heikinAshiData,
+  listChartTypes,
+  registerChartType,
+} from './chartTypes';
+export type { ChartTypeDescriptor } from './chartTypes';
+
+// 状态快照 / 布局存储 / 导出 / 对比叠加 / 多图网格
+export {
+  applyChartState,
+  captureChartState,
+  cloneChartState,
+  createLayoutStore,
+  isChartState,
+} from './state';
+export type {
+  ApplyChartStateOptions,
+  CaptureChartStateOptions,
+  ChartLayoutState,
+  ChartSnapshotState,
+  KeyValueStorage,
+  LayoutStore,
+} from './state';
+export { exportChartCSV, exportChartPNG, serializeDrawingSVG } from './export';
+export type { ChartLikeForExport, ExportPngOptions } from './export';
+export { buildCompareSeries, indexTo100 } from './compare';
+export type { CompareMode, CompareSeriesResult, CompareSeriesSpec } from './compare';
+export { createChartLayout, gridDims } from './layout';
+export type { ChartCellSpec, ChartLayoutHandle, ChartLayoutOptions, GridPreset } from './layout';
+
+// 预警 / 回放
+export {
+  changePctAlert,
+  createAlertEngine,
+  createBrowserNotificationNotifier,
+  createWebhookNotifier,
+  indicatorAlert,
+  priceCross,
+  rangeAlert,
+} from './alerts';
+export type {
+  AlertCandle,
+  AlertCondition,
+  AlertContext,
+  AlertDirection,
+  AlertEngine,
+  AlertEngineOptions,
+  AlertRecord,
+  AlertTriggered,
+} from './alerts';
+export { createReplayController } from './replay';
+export type { ReplayController, ReplayEvent, ReplayOptions, ReplayScheduler, ReplayState } from './replay';
+
+// 交易执行层
+export {
+  createTradeLayer,
+  createTradeTape,
+  estimatedMargin,
+  liquidationPrice,
+  positionMargin,
+  positionRoe,
+  snapToTick,
+  unrealizedPnl,
+} from './trading';
+export type {
+  BrokerAdapter,
+  BrokerSnapshot,
+  OrderSide,
+  OrderStatus,
+  OrderType,
+  TradeFill,
+  TradeLayerAction,
+  TradeLayerHandle,
+  TradeLayerOptions,
+  TradeLineInfo,
+  TradeLineKind,
+  TradeOrder,
+  TradePosition,
+  TradeTapeHandle,
+  TradeTapeOptions,
+} from './trading';
+
+// 工程化：i18n / 无障碍 / 触屏 / 数据契约
+export {
+  applyLocale,
+  getLocale,
+  isRtlLocale,
+  listLocales,
+  messagesForLocale,
+  registerLocale,
+  resolveLocale,
+} from './i18n';
+export type { LocaleDescriptor, LocaleDirection } from './i18n';
+export { createA11yDataTable } from './a11y';
+export type { A11yDataTableHandle, A11yDataTableOptions } from './a11y';
+export { createTouchGestures } from './touch';
+export type { TouchGestureInfo, TouchGesturesHandle, TouchGesturesOptions } from './touch';
+export { createHistoryPager } from './datafeed';
+export type {
+  BarsSubscriptionParams,
+  HistoryPage,
+  HistoryPagerHandle,
+  HistoryPagerOptions,
+  HistoryRequest,
+  TradingDataProvider,
+} from './datafeed';
+
+// 外壳组件（DOM 覆盖层）
+export {
+  canvasOfChart,
+  createAxisGestures,
+  createChartKeyboard,
+  createChartSurface,
+  createCountdown,
+  createCrosshair,
+  createExtremaMarkers,
+  createPriceLine,
+  createSeriesLegend,
+  createSessionLines,
+  formatCountdown,
+} from './shell';
+export type {
+  AxisGestures,
+  AxisGesturesOptions,
+  ChartKeyboard,
+  ChartKeyboardOptions,
+  ChartSurface,
+  ChartSurfaceOptions,
+  CountdownHandle,
+  CountdownOptions,
+  CrosshairHandle,
+  CrosshairOptions,
+  CrosshairPointer,
+  ExtremaMarkers,
+  ExtremaMarkersOptions,
+  ExtremaRow,
+  PriceLineHandle,
+  PriceLineOptions,
+  SeriesLegendHandle,
+  SeriesLegendOptions,
+  SessionLinesHandle,
+  SessionLinesOptions,
+  SurfaceBox,
+  TimeAxisHit,
+  ValueAxisHit,
+} from './shell';

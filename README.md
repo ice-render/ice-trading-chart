@@ -312,8 +312,18 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createChartToolbar(options)` | 图表工具条（周期 / 类型 / 指标 / 画线 / 显示）。三层定制：`items` 声明式 → 自定义项 `{ id, label, icon, onClick(ctx), active(ctx), menu(ctx) }` → `render(ctx)` 整条替换；`host` 给「读状态 / 写意图」的正规入口 |
 | `axisTickCount(min, max, length, { spacing?, nice? })` | 按「轴长 ÷ 一档的最小像素」反推数值轴给几档刻度（pane 栈自动注入 `tickCount`，默认 5 档会明显偏稀） |
 | `createOverlaySeries` / `createMacdPaneOption` / `createRsiPaneOption` | 指标 option 构造 |
+| `registerIndicator` / `getIndicator` / `listIndicators` / `unregisterIndicator` | 指标注册表：加指标 = 一个描述符（`id / title / kind / params / axis / compute`） |
+| `createIndicatorController({ getCandles, getVisibleCandles? })` | 指标控制器：`add / remove / toggle / setParams / setVisible / overlaySeries / paneBuild / paneAxis / resultOf`，参数归一化、副图轴域、可见窗口量程 |
+| `createIndicatorSettingsForm(descriptor, values, onChange)` | 按参数表自动生成参数表单（`change` 才回调） |
+| `createToolbarIndicatorHost(controller)` | 工具条 `host.indicators / onToggleIndicator` 适配器 |
+| `createIndicatorPicker({ controller, container })` | 指标选择器面板（搜索 / 主图副图分组 / 勾选） |
+| `createMemoryPresetStore` / `createLocalStoragePresetStore` / `captureIndicatorPreset` / `applyIndicatorPreset` | 指标参数模板 |
+| `createChartKeyboard` / `createAxisGestures` / `createPriceLine` / `createCrosshair` / `createExtremaMarkers` / `createSessionLines` / `createSeriesLegend` / `createCountdown` | 图表外壳组件（DOM 覆盖层） |
+| `sma / ema / stdev / bollinger / macd / rsi / wma / vwma / smma / atr / psar / superTrend / keltner / donchian / ichimoku / kdj / stochRsi / cci / adx / williamsR / roc / obv / mfi / vwap` | 指标纯函数（与指标帧对齐，预热期 `null`） |
 | `sma` / `ema` / `stdev` / `bollinger` / `macd` / `rsi` / `macdRange` | 指标纯函数 |
-| `createDrawingLayer(chart, options)` | 画线图层（SVG 覆盖层，数据坐标持久化） |
+| `createDrawingLayer(chart, options)` | 画线图层（SVG 覆盖层，数据坐标持久化）：16 个内置工具、撤销/重做（`undo/redo/canUndo/canRedo`）、`update(id, patch)`（样式/文本/锁定/隐藏）、`serialize()` v2 + `load()` 兼容 v1 数组；旧 4 工具行为与 API 不变 |
+| `registerDrawingTool` / `getDrawingTool` / `listDrawingTools` / `requiredPoints` | 画线工具注册表：工具 = 锚点数 + `geometry(points, ctx, drawing)`；`clipLine` 做射线/直线到绘图区的裁切 |
+| `DRAWING_KINDS` | 全部内置工具：hline / vline / trend / ray / extended / hline_ray / crossline / channel / fib / fib_ext / rect / ellipse / arrow / text / measure / position |
 | `createOrderBook(container, options)` | 盘口组件（买卖十档，自带样式与深度条）；`theme` / `setTheme()` 吃终端主题 |
 | `createRealtimeClient(options)` | 一条 WS 连接的生命周期：退避重连 + 抖动、心跳 + 静默看门狗、断线排队、`online` / `offline` 联动；传输可注入（`createSocket`） |
 | `createRealtimeHub(options)` | 多 topic 中枢：订阅记账（**重连自动重放**）、报文分流、**按帧合并**通知（`flush: 'frame'`）；`subscribe` / `unsubscribe` / `keyOf` / `data` / `keys` / `client` |
@@ -321,11 +331,81 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |
+| `registerLocale / resolveLocale / getLocale / listLocales / isRtlLocale / applyLocale / messagesForLocale` | i18n locale 注册表（zh / zh-TW / en / ja / ko / es / ar / he；RTL 标记；`applyLocale` 写 `lang/dir`） |
+| `createA11yDataTable({ chart, container, maxRows })` | 无障碍数据表：把上游 `getDataTable()` 渲染成 `<table>`（caption / thead / tbody） |
+| `createTouchGestures({ element, onPinch, onPan })` | 双指捏合 / 双指平移手势识别（与图表解耦） |
+| `createHistoryPager({ provider, symbol, interval, pageSize, maxBars })` | 历史分页：`loadInitial / loadMore / bars / hasMore / loading / cursor / reset`（去重 / 并发保护 / 上限裁剪 / 游标推进）；`TradingDataProvider` 契约（loadHistory / subscribeBars / subscribeDepth / searchSymbols） |
+| `createTradeLayer({ chart, adapter, tickSize, ... })` | 图表交易层：订单线 / 持仓线 / 止损线 / 止盈线（可拖拽改价，吸附 `tickSize`，回调 `adapter.modifyOrder / modifyPosition`）、成交标记；`setData / upsertOrder / removeOrder / upsertPosition / removePosition / setFills / lines / refresh / destroy` |
+| `createTradeTape({ container, maxRows, precision })` | 逐笔成交组件：`push / setData / clear / list / destroy`，按方向着色、超出上限裁最旧 |
+| `unrealizedPnl / positionMargin / positionRoe / liquidationPrice / estimatedMargin / snapToTick` | 仓位 / 保证金 / ROE / 强平（逐仓简化口径） / tick 吸附纯函数 |
+| `createAlertEngine({ maxConditions?, notifiers? })` | 预警引擎：`add / remove / enable / get / list / check(candles) / log / clearLog / onTrigger / clear / destroy`；条件类型 `price-cross / range / change-pct / indicator / custom`，AND/OR 组合上限 5 条，同一根 K 默认只触发一次；条件构造糖 `priceCross / rangeAlert / changePctAlert / indicatorAlert`；通知适配器 `createBrowserNotificationNotifier / createWebhookNotifier` |
+| `createReplayController({ source, startIndex, speed, stepMs, scheduler, onBar, onStateChange })` | 回放控制器：`play / pause / toggle / step(delta) / setSpeed(0.5~50) / seek(下标|类目 key|Date) / reset / slice / subscribe / destroy`；`slice()` 给出截断到光标的 `TradingSeriesOption` |
+| `captureChartState(chart, opts)` / `applyChartState(chart, state, opts?)` / `isChartState` / `cloneChartState` | 全状态快照（上游 `toJSON` + 交易层信封：symbol / interval / theme / language / drawings）；还原支持 `optionPatch` 补函数字段 |
+| `createLayoutStore(storage?, key?)` | 布局存储：`save / load / list / remove / clear`（localStorage 或注入 KeyValueStorage） |
+| `createChartLayout({ container, preset, cells, sync })` / `gridDims` | 多图网格（1/2/3/4/6/8 预设，`setGrid / setPreset / resize / syncDomains / chartOf / holderOf / destroy`），默认按时间轴联动 |
+| `buildCompareSeries(main, target, spec)` / `indexTo100` | 对比叠加：`absolute / percent / invert`，按类目对齐缺失给 null；主系列归一 100 |
+| `exportChartCSV(source, opts?)` / `exportChartPNG(chart, opts?)` / `serializeDrawingSVG(svg, w, h)` | CSV 导出、PNG 导出（可把画线 SVG 覆盖层栅格化合成，失败退回画布）、画线 SVG 序列化 |
+| `registerChartType` / `getChartType` / `listChartTypes` / `expandTradingSeries` / `heikinAshiData` | 图表类型注册表：`renderAs` 支持 `candlestick / hollow / ohlc / hlc / columns / heikin / line / area / line_markers`；`transformData` 做数据派生、`extraSeries` 追加辅助系列（带标记折线的散点） |
+| `formatMarketTime(value, mode, { timezone, hour12, locale })` / `createTimeFormatter` | 时区感知的时间格式化（date / time / datetime / full；12/24 小时制） |
+| `createSessionCalendar({ timezone, open, close, weekdays, holidays })` | 会话日历：`stateAt(ts)` 给 open / closed / holiday，`isOpen(ts)` 判断交易时段 |
 | `DARK_TERMINAL_THEME` / `LIGHT_TERMINAL_THEME` / `resolveTerminalTheme()` | 终端主题预设与解析（一套 token 驱动图表 / 盘口 / 页面外壳） |
 | `terminalThemeToChartTheme(theme)` | 终端主题 → 图表主题（喂给 `createPaneStack({ theme })`，再经 ice-chart 的桥进引擎主题） |
 | `ZH_TERMINAL_MESSAGES` / `EN_TERMINAL_MESSAGES` / `resolveTerminalMessages()` | 文案目录（库渲染的文案：提示框四价、盘口表头、指标序列名） |
 | `createIntlNumberFormat(locale)` / `DEFAULT_NUMBER_FORMAT` | 数字格式化：按 locale 的千分位与小数分隔符（`createTradingChart(…, { numberFormat })`） |
 | `applyTerminalTheme(theme, root?)` | 主题 → CSS 变量（`TERMINAL_THEME_VARS` 是变量名表），页面外壳只写样式表 |
+
+## 指标框架（描述符驱动）
+
+指标不再是一个个写死的 option 构造函数：注册表里的**描述符**声明参数表与计算，
+控制器负责叠加/副图装配、预热期对齐、按可见窗口算副图轴域，参数表单和选择器都由 schema 自动生成。
+
+```ts
+import { createIndicatorController, createIndicatorSettingsForm, registerIndicator, sma } from 'ice-trading-chart';
+
+registerIndicator({
+  id: 'ma-fast',
+  title: 'MA Fast',
+  kind: 'overlay',
+  params: [{ id: 'period', label: '周期', type: 'number', default: 5, min: 1, integer: true }],
+  compute(input, params) {
+    return { series: [{ key: 'ma', label: `MA(${params.period})`, data: sma(input.close, Number(params.period)), style: 'line' }] };
+  },
+});
+
+const indicators = createIndicatorController({
+  getCandles: () => candleSeries,            // 只喂真实 K（不要未来空位）
+  getVisibleCandles: () => visibleSeries,    // 可选：副图轴域按可见窗口算
+  upColor: '#0ecb81',
+  downColor: '#f6465d',
+  onChange: () => stack.refresh(),           // 状态变了刷新图表
+});
+indicators.add('macd');
+const overlays = indicators.overlaySeries(); // 主图叠加系列
+const pane = indicators.paneBuild('indicator'); // { series, annotation, axis }
+```
+
+内置 23 个指标：`ma / ema / boll / macd / rsi` + `wma / vwma / smma / atr / psar / supertrend / keltner / donchian / ichimoku / kdj / stochrsi / cci / adx / willr / roc / obv / mfi / vwap`。
+每个指标都是纯函数 + 描述符，测试用固定样本对拍；可叠加多个副图指标到同一块 pane（轴域自动合并）。
+
+## 图表外壳组件（DOM 覆盖层）
+
+`src/shell/` 把原本只在示例页里实现的外壳交互做成库组件（覆盖层对齐画布、随容器重新定位）：
+
+```ts
+import { createPriceLine, createCrosshair, createExtremaMarkers, createSessionLines } from 'ice-trading-chart';
+
+const line = createPriceLine({ chart: () => priceChart, getLast: () => ({ price: last.c, rising: last.c >= last.o }), precision: 2 });
+line.refresh(); // 视图/数据变化后调
+
+const cross = createCrosshair({
+  stack,
+  formatValue: (paneId, value) => paneId === 'volume' ? formatVolume(value) : formatPrice(value, 2),
+  formatTime: (x) => String(x ?? ''),
+  magnetValue: (value) => nearestOhlc(value), // 可选磁吸
+});
+```
+
+组件清单：`createPriceLine`（最新价线 + 右轴价签 + 出视野钉边）、`createCrosshair`（贯穿 pane 栈的竖线 + 当前 pane 横线 + 磁吸）、`createExtremaMarkers`（窗口极值标记）、`createSessionLines`（会话分隔线）、`createSeriesLegend`（叠加系列图例 + 点击显隐）、`createCountdown`（收盘倒计时）、`createChartKeyboard`（←→↑↓ / ± / Home）、`createAxisGestures`（标尺拖拽缩放 / 滚轮 / 双击 / 触摸板横向平移）。
 
 ## 图表外壳：数据由库给，排版由页面画
 
@@ -344,7 +424,8 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 
 ## 示例页
 
-只有**一个**：`examples/terminal.html` —— 完整交易终端屏，把库的能力一次串起来。
+- `examples/terminal.html` —— 完整交易终端屏，把库的能力一次串起来。
+- `examples/workbench.html` —— 工作台：多图网格（1/2/4/8）、对比叠加、布局保存/恢复、CSV / PNG（含画线层合成）导出、预警触发日志、回放（播放/暂停）。
 
 ```bash
 npm run build && npx http-server . -p 8102 -c-1
@@ -372,9 +453,9 @@ npm run build && npx http-server . -p 8102 -c-1
 | 盘口 | 表头（价格 / 数量 / 合计）+ 合计列 + 深度条；**卖盘用跌色、买盘用涨色**；中间价一行放大显示最新价与价差；下面接「最新成交」列表（价格 / 数量 / 时间） |
 | 下单面板 | 全仓 / 逐仓 / 杠杆胶囊 + 限价 / 市价选项卡 + 委托价格（USDT，带「最优价」）+ 数量（SYN）+ **按可用保证金百分比的菱形滑杆** + 杠杆滑杆 + 止盈止损 / 只减仓 + 买入做多 / 卖出做空 |
 | 账户面板 | 保证金比率 / 维持保证金 / 保证金余额（跟着持仓与杠杆走）+ 划转 / 买币 / 兑换 |
-| 图表类型 | 蜡烛 / 空心蜡烛 / 折线 / 面积（`renderAs`：只换渲染，影线量程、成交量、抬头与提示框照旧按 K 线算） |
+| 图表类型 | 蜡烛 / 空心蜡烛 / 美国线 / 收盘线 / 柱状 / 平均 K 线 / 折线 / 面积 / 带标记折线（`renderAs`：只换渲染，影线量程、成交量、抬头与提示框照旧按 K 线算） |
 | 价格轴右键菜单 | 在右侧标尺上右键：自动量程 / 线性坐标 / 对数坐标 / 百分比坐标（百分比以可见窗口第一根为基准，只改标签口径） |
-| 指标参数 | 「指标」面板里可直接改 MACD 12/26/9、RSI 14、MA(7,25)、EMA(12,26)、BOLL(20)；改完副图、图例、抬头立刻跟着走 |
+| 指标参数 | 「指标」面板里可直接改 MACD 12/26/9、RSI 14、MA(7,25)、EMA(12,26)、BOLL(20)；改完副图、图例、抬头立刻跟着走。面板已接入指标控制器：内置 23 个指标（原有 5 个 + 18 个新增）全部可开关，多个副图指标可并存于同一块 pane |
 | 左边缘图标条 | 画线工具（趋势线 / 水平线 / 垂直线 / 区间矩形 + 删除选中 / 清空）竖排在图表左边缘，选中态高亮，Esc 退出 |
 | 十字光标 / 成交量 / 时间轴 | 显示面板里三个开关：磁吸最近的开高低收、均量线 MA5/MA10、跨天的会话分隔线 |
 | 图表顶部工具条 | **库组件**（`createChartToolbar`，占带在图表顶部）：常显的收藏周期（一键切换）+ **图标按钮**（时钟 = 周期、蜡烛 = 图表类型、柱状 = 指标、铅笔 = 画线、滑杆 = 显示；带悬停提示与「有内容」状态点）打开五组下拉：**周期**（分组列表 / 星标收藏 / 自定义周期）、**指标**（主图叠加多选 + 副图单选 + 参数）、**画线**（工具 + 删除 / 清空）、**显示**（语言 / 盘面 / 涨跌配色 / 三个开关）。三层定制：`items` / 自定义项 / `render` 整条替换 |
