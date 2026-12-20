@@ -312,6 +312,14 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createChartToolbar(options)` | 图表工具条（周期 / 类型 / 指标 / 画线 / 显示）。三层定制：`items` 声明式 → 自定义项 `{ id, label, icon, onClick(ctx), active(ctx), menu(ctx) }` → `render(ctx)` 整条替换；`host` 给「读状态 / 写意图」的正规入口 |
 | `axisTickCount(min, max, length, { spacing?, nice? })` | 按「轴长 ÷ 一档的最小像素」反推数值轴给几档刻度（pane 栈自动注入 `tickCount`，默认 5 档会明显偏稀） |
 | `createOverlaySeries` / `createMacdPaneOption` / `createRsiPaneOption` | 指标 option 构造 |
+| `registerIndicator` / `getIndicator` / `listIndicators` / `unregisterIndicator` | 指标注册表：加指标 = 一个描述符（`id / title / kind / params / axis / compute`） |
+| `createIndicatorController({ getCandles, getVisibleCandles? })` | 指标控制器：`add / remove / toggle / setParams / setVisible / overlaySeries / paneBuild / paneAxis / resultOf`，参数归一化、副图轴域、可见窗口量程 |
+| `createIndicatorSettingsForm(descriptor, values, onChange)` | 按参数表自动生成参数表单（`change` 才回调） |
+| `createToolbarIndicatorHost(controller)` | 工具条 `host.indicators / onToggleIndicator` 适配器 |
+| `createIndicatorPicker({ controller, container })` | 指标选择器面板（搜索 / 主图副图分组 / 勾选） |
+| `createMemoryPresetStore` / `createLocalStoragePresetStore` / `captureIndicatorPreset` / `applyIndicatorPreset` | 指标参数模板 |
+| `createChartKeyboard` / `createAxisGestures` / `createPriceLine` / `createCrosshair` / `createExtremaMarkers` / `createSessionLines` / `createSeriesLegend` / `createCountdown` | 图表外壳组件（DOM 覆盖层） |
+| `sma / ema / stdev / bollinger / macd / rsi / wma / vwma / smma / atr / psar / superTrend / keltner / donchian / ichimoku / kdj / stochRsi / cci / adx / williamsR / roc / obv / mfi / vwap` | 指标纯函数（与指标帧对齐，预热期 `null`） |
 | `sma` / `ema` / `stdev` / `bollinger` / `macd` / `rsi` / `macdRange` | 指标纯函数 |
 | `createDrawingLayer(chart, options)` | 画线图层（SVG 覆盖层，数据坐标持久化） |
 | `createOrderBook(container, options)` | 盘口组件（买卖十档，自带样式与深度条）；`theme` / `setTheme()` 吃终端主题 |
@@ -326,6 +334,59 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `ZH_TERMINAL_MESSAGES` / `EN_TERMINAL_MESSAGES` / `resolveTerminalMessages()` | 文案目录（库渲染的文案：提示框四价、盘口表头、指标序列名） |
 | `createIntlNumberFormat(locale)` / `DEFAULT_NUMBER_FORMAT` | 数字格式化：按 locale 的千分位与小数分隔符（`createTradingChart(…, { numberFormat })`） |
 | `applyTerminalTheme(theme, root?)` | 主题 → CSS 变量（`TERMINAL_THEME_VARS` 是变量名表），页面外壳只写样式表 |
+
+## 指标框架（描述符驱动）
+
+指标不再是一个个写死的 option 构造函数：注册表里的**描述符**声明参数表与计算，
+控制器负责叠加/副图装配、预热期对齐、按可见窗口算副图轴域，参数表单和选择器都由 schema 自动生成。
+
+```ts
+import { createIndicatorController, createIndicatorSettingsForm, registerIndicator, sma } from 'ice-trading-chart';
+
+registerIndicator({
+  id: 'ma-fast',
+  title: 'MA Fast',
+  kind: 'overlay',
+  params: [{ id: 'period', label: '周期', type: 'number', default: 5, min: 1, integer: true }],
+  compute(input, params) {
+    return { series: [{ key: 'ma', label: `MA(${params.period})`, data: sma(input.close, Number(params.period)), style: 'line' }] };
+  },
+});
+
+const indicators = createIndicatorController({
+  getCandles: () => candleSeries,            // 只喂真实 K（不要未来空位）
+  getVisibleCandles: () => visibleSeries,    // 可选：副图轴域按可见窗口算
+  upColor: '#0ecb81',
+  downColor: '#f6465d',
+  onChange: () => stack.refresh(),           // 状态变了刷新图表
+});
+indicators.add('macd');
+const overlays = indicators.overlaySeries(); // 主图叠加系列
+const pane = indicators.paneBuild('indicator'); // { series, annotation, axis }
+```
+
+内置 23 个指标：`ma / ema / boll / macd / rsi` + `wma / vwma / smma / atr / psar / supertrend / keltner / donchian / ichimoku / kdj / stochrsi / cci / adx / willr / roc / obv / mfi / vwap`。
+每个指标都是纯函数 + 描述符，测试用固定样本对拍；可叠加多个副图指标到同一块 pane（轴域自动合并）。
+
+## 图表外壳组件（DOM 覆盖层）
+
+`src/shell/` 把原本只在示例页里实现的外壳交互做成库组件（覆盖层对齐画布、随容器重新定位）：
+
+```ts
+import { createPriceLine, createCrosshair, createExtremaMarkers, createSessionLines } from 'ice-trading-chart';
+
+const line = createPriceLine({ chart: () => priceChart, getLast: () => ({ price: last.c, rising: last.c >= last.o }), precision: 2 });
+line.refresh(); // 视图/数据变化后调
+
+const cross = createCrosshair({
+  stack,
+  formatValue: (paneId, value) => paneId === 'volume' ? formatVolume(value) : formatPrice(value, 2),
+  formatTime: (x) => String(x ?? ''),
+  magnetValue: (value) => nearestOhlc(value), // 可选磁吸
+});
+```
+
+组件清单：`createPriceLine`（最新价线 + 右轴价签 + 出视野钉边）、`createCrosshair`（贯穿 pane 栈的竖线 + 当前 pane 横线 + 磁吸）、`createExtremaMarkers`（窗口极值标记）、`createSessionLines`（会话分隔线）、`createSeriesLegend`（叠加系列图例 + 点击显隐）、`createCountdown`（收盘倒计时）、`createChartKeyboard`（←→↑↓ / ± / Home）、`createAxisGestures`（标尺拖拽缩放 / 滚轮 / 双击 / 触摸板横向平移）。
 
 ## 图表外壳：数据由库给，排版由页面画
 

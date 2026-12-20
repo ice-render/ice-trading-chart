@@ -1258,3 +1258,14 @@ e2e 用 **8102**（家族端口表在 `ice-render/AGENTS.md`，新增仓先登�
 npm run verify       # types:check → build → jest
 npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 ```
+
+## 指标框架与外壳组件（2026-12-20 起）
+
+- **指标注册表**：`src/indicators/{types,registry,builtin,movingAverages,volatility,momentum,volume,controller,form,picker,presets,toolbar}.ts`；
+  `src/indicators.ts` 只做出口。新增指标 = 写纯函数 + 描述符 + 单测，**不要**再往示例页硬编码 option 构造。
+- 控制器是**声明式**的：它不直接改图表，只产出 `overlaySeries / paneBuild`；宿主在 `onChange` 里刷新（与 PaneStack 取值函数模型一致）。
+  参数非法一律**拒绝回退旧值**（不静默夹取）；多周期参数用 `numbers` 类型。
+- 指标输出 `style` 支持 `line | histogram | area | scatter`；副图轴域规则在描述符 `axis`（`min/max/includeZero/padding/symmetricZero`）。
+- **外壳组件**（`src/shell/`）：`surface.ts` 的 `createChartSurface` 负责覆盖层对齐画布（不要再用 `inset:0` 直接贴容器 —— 有 padding 会错位）；
+  `createChartKeyboard` 已由示例页使用；其余组件在库模块层，示例页逐项迁移时保持既有 e2e 行为不变。
+- 本批测试：`tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`。

@@ -1,5 +1,37 @@
 # Changelog
 
+## [Unreleased] — 指标框架 + 外壳组件 + 第一档指标（0.6.0 / 0.7.0 首批，分支 `feat/v0.6-foundation`）
+
+> 大规模重构后的第一批增量：**指标框架**、**外壳组件库化（模块层）**、**18 个新指标**、**选择器 / 参数模板**。
+> 门禁：`npm run verify` 全绿（**29 套 341 条单测**）+ 44 条 e2e 全绿（`verify:full`）。
+
+### 新增
+
+- **指标框架**（`src/indicators/` 目录化；原 `src/indicators.ts` 降为出口，旧导出名与行为不变）：
+  - 类型：`IndicatorDescriptor / IndicatorInput / IndicatorOutput / IndicatorParamSpec`；
+  - 注册表：`registerIndicator / unregisterIndicator / getIndicator / listIndicators`（内置 5 个原指标已迁为描述符）；
+  - 控制器：`createIndicatorController`（`add / remove / toggle / setParams / setVisible / overlaySeries / paneSeries / paneAnnotation / paneAxis / paneBuild / resultOf / subscribe`），参数归一化（越界拒绝回退、整数取整、多周期列表），副图轴域支持固定 / includeZero / symmetricZero / 按可见窗口重算，多个副图指标同 pane 合并；
+  - 参数表单：`createIndicatorSettingsForm`（按 schema 自动生成，`change` 才回调）；
+  - 工具条适配：`createToolbarIndicatorHost`；
+  - 选择器：`createIndicatorPicker`（搜索 / 主图副图分组 / 勾选）；
+  - 参数模板：`createMemoryPresetStore / createLocalStoragePresetStore / captureIndicatorPreset / applyIndicatorPreset`。
+- **18 个新指标（纯函数 + 描述符）**：WMA、VWMA、SMMA、ATR、Parabolic SAR（scatter）、SuperTrend、Keltner、Donchian、Ichimoku、KDJ、Stochastic RSI、CCI、ADX/DMI、Williams %R、ROC、OBV、MFI、VWAP；内置指标合计 23 个。计算件：`rollingHighest / rollingLowest / wma / vwma / smma / trueRange / atr`。
+- **外壳组件**（`src/shell/` + `src/shell.ts` 出口）：`createChartSurface`（覆盖层对齐画布）、`createPriceLine`、`createCrosshair`、`createExtremaMarkers`、`createSessionLines`、`createSeriesLegend`、`createCountdown`、`createChartKeyboard`、`createAxisGestures`（标尺命中 / 双击自适应 / 滚轮缩放 / 拖拽缩放 / 右键 / 触摸板横向平移）。
+- **`PaneStack`**：新增 `ids`（全部 pane id）、`setPaneWeight(id, weight)`（运行中调整高度权重并重排）。
+- 示例页的键盘手势改用库组件 `createChartKeyboard`（行为不变，e2e 覆盖）。
+
+### 测试
+
+- 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
+- 单测 287 → **341**（29 套）；e2e 44 条全绿。
+
+### 本批未完成（下一批）
+
+- `examples/terminal.html` 的十字准星 / 价签 / 图例 / 极值 / 会话线 / 标尺手势整体迁移到 `src/shell/*`（目前只在库模块层，示例页仍用自绘实现）；
+- 指标控制器接入示例页（新指标目前可通过库 API / 选择器使用，示例页「指标」面板仍只挂原有 5 个）；
+- Volume Profile、Pivot Points（依赖会话边界，放到时间/日历阶段）；
+- 动态增删副图（`PaneStack` 目前只支持建栈时声明 + 调权重）。
+
 ## [0.5.0] - 2026-09-29
 
 > 全面对齐合约盘面（盘口 / 抬头 / 图例 / 周期条 / 底部页签 / 行情条），并新增两块库能力：

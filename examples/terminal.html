@@ -3861,29 +3861,13 @@
          *   `pan:change` / `zoom:change`，页面的「跟盘 → 手动」那条链不用另写一份。
          */
         bindKeyboard() {
-          document.addEventListener('keydown', (event) => {
-            if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-            const tag = event.target && event.target.tagName;
-            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-            const chart = this.stack ? this.stack.chartOf('price') : null;
-            if (!chart) return;
-            const key = event.key;
-            let handled = false;
-            if (key === 'ArrowLeft' || key === 'ArrowRight') {
-              const step = Math.max(1, Math.round(this.visibleCount() * 0.1));
-              handled = ICETradingChart.panTimeAxis(chart, { bars: key === 'ArrowRight' ? step : -step });
-            } else if (key === 'ArrowUp' || key === 'ArrowDown') {
-              const factor = key === 'ArrowUp' ? TerminalPage.ZOOM_FACTOR : 1 / TerminalPage.ZOOM_FACTOR;
-              handled = ICETradingChart.zoomValueAxis(chart, { factor });
-            } else if (key === '+' || key === '=') {
-              handled = ICETradingChart.zoomTimeAxis(chart, { factor: TerminalPage.ZOOM_FACTOR });
-            } else if (key === '-' || key === '_') {
-              handled = ICETradingChart.zoomTimeAxis(chart, { factor: 1 / TerminalPage.ZOOM_FACTOR });
-            } else if (key === 'Home') {
-              this.resumeFollow('已回到最新');
-              handled = true;
-            }
-            if (handled) event.preventDefault();
+          // 键盘手势收进了库（src/shell/keyboard.ts）：平移 / 缩放 / Home 与鼠标手势共用
+          // 同一套夹取与状态机；页面只留「Home 回到最新」这条业务回调。
+          ICETradingChart.createChartKeyboard({
+            chart: () => (this.stack ? this.stack.chartOf('price') : null),
+            stepBars: () => Math.max(1, Math.round(this.visibleCount() * 0.1)),
+            zoomFactor: TerminalPage.ZOOM_FACTOR,
+            onHome: () => this.resumeFollow('已回到最新'),
           });
         }
 
