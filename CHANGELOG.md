@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.2] - 2026-12-20
+
+> 第 13~16 批 + 标尺拖拽偶发修复：阶梯线 / 基线图 / HLC 面积、Pivot Points、Volume Profile、终端交易层接线（BrokerAdapter + createTradeLayer）、标尺拖拽自动量程还原修复。
+> 门禁：38 套 **413 单测** + **59 e2e** 全绿。
 
 ### 标尺拖拽偶发失败的根因与修复
 
