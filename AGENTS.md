@@ -1367,3 +1367,8 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 
 - 已迁：`createChartKeyboard`、`createSessionLines`、`createExtremaMarkers`、`createPriceLine`（本批：terminal 删 `paintLastPrice` 与 `.lastline/.tag.last` 节点，挂 chrome 层，`lineClassName:'lastline'`、`tagClassName:'tag last'`；`chrome.ltag = priceLineView.tagElement` 供准星避让）。
 - 未迁：十字准星（`.hline/.vline/.tag.price/.tag.time` 与磁吸/读数/碰撞）、叠加图例（`.pane-title.legend .item`）、标尺手势（`onAxisDrag*` + cursor/hint 状态机）。
+
+## 外壳组件迁移进度（续：legend）
+
+- 已迁：`createChartKeyboard`、`createSessionLines`、`createExtremaMarkers`、`createPriceLine`、`createSeriesLegend`（本批：terminal 删 `renderPriceLegend` 与容器点击监听；class 用 `item/swatch/name/val` 兼容；值格式化传 `TerminalPage.price`）。
+- 未迁：十字准星、标尺手势。

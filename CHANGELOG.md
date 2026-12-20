@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### 外壳组件迁移：叠加图例（终端示例页）
+
+- `createSeriesLegend` 增 `itemClassName / swatchClassName / nameClassName / valueClassName` 覆盖选项（终端传 `item / swatch / name / val` 复用 `.pane-title.legend` 原样式），点击切换显隐后自动刷新 `off` 态；
+- `examples/terminal.html` 删自绘的 `renderPriceLegend` 与容器点击监听，改由 `createSeriesLegend` 驱动（读数下标 / xValue 来自 `readout.read()`，值格式化仍走 `TerminalPage.price`）；`renderPaneTitles` 只调 `priceLegendView.refresh()`；
+- 仍自绘：十字准星（`.hline/.vline/.tag.price/.tag.time` + 磁吸/读数/时间签/碰撞）与标尺手势（`onAxisDrag*` + cursor/hint 状态机）。
+
 ### 外壳组件迁移：最新价线 + 右轴价签（终端示例页）
 
 - `createPriceLine` 增 `lineClassName` / `tagClassName` 选项与 `lineElement / tagElement` 句柄（旧外壳传 `lastline` / `tag last` 复用原样式；宿主拿 tag 节点做准星避让）；
