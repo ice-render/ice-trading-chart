@@ -133,7 +133,17 @@ export function createAxisGestures(options: AxisGesturesOptions): AxisGestures {
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (raw?: Event) => {
+    if (!drag) return;
+    // 抬起事件也带最终坐标：补最后一笔（快速拖动时最后一个 pointermove 可能被合并/丢弃）
+    const event = raw as PointerEvent | undefined;
+    if (event && typeof event.clientY === 'number') {
+      const canvas = canvasOfChart(drag.chart);
+      if (canvas) {
+        const localY = event.clientY - canvas.getBoundingClientRect().top;
+        if (applyValueAxisScale(drag.chart, drag.scale, localY) && options.onChange) options.onChange('value-zoom');
+      }
+    }
     drag = null;
   };
 

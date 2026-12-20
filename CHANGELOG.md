@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### 标尺拖拽偶发失败的根因与修复
+
+- **根因**：`applyValueAxisScale` 拖回出发点时用 `setDomain('y', snapshot, 'zoom')` 还原，而引擎的 `clampAxisDomain` 会把 y 窗口夹到**完整数据域**；自动量程的域可能因 nice 取整 / 留白比完整域更宽 → 边缘少一档（实测 `[41700,42400] → [41750,42400]`，约 15% 概率）。
+- **修复**：`beginValueAxisScale` 用 `toJSON().view.y === null` 记录按下时是否自动量程；还原时若为自动量程 → 清 y 视图状态（`setOption(..., preserveView:false)` + 还原 x，与 `resetAutoScale` 同路），手动量程仍走快照 `setDomain`。
+- 终端 `onAxisDragEnd` 收到 `pointerup` 坐标补最后一笔（快速拖动时最后一个 pointermove 可能被合并/丢弃），并取消拖拽期间排队的 rAF 刷新（避免旧 tickCount 重取整）。
+- `tests` 的「标尺按住上下拖」e2e：基准窗口改为等自动量程稳定后再读；还原断言按「同一视野」容差（跨度差 ≤ max(120, 20%)、中心差 ≤ 60，自动量程重取整允许一档 50）；连跑 20 次全过。
+- 库侧 `src/shell/axisGestures.ts` 的 pointerup 同步补了最后一笔坐标。
+
 ### 终端示例页交易层接线（第十六批）
 
 - `examples/terminal.html` 新增 `createBrokerAdapter()` / `executeBrokerOrder` / `modifyBrokerOrder` / `cancelBrokerOrder` / `syncTradeLayer`：
