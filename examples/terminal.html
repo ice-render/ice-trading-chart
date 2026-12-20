@@ -334,70 +334,117 @@
       .trades tr.big td:nth-child(2) { background: rgba(255, 255, 255, 0.06); }
 
       /* 下单面板 */
-      .order-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-      .order-top { display: flex; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line-soft); }
+      .order-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+      .order-top { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line-soft); }
+      .seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 6px; }
       .pill {
-        background: var(--panel-2); border: 1px solid transparent; border-radius: 4px; color: var(--text);
-        padding: 4px 10px; font: 12px/1.3 var(--mono); cursor: pointer;
+        background: transparent; border: 1px solid transparent; border-radius: 4px; color: var(--text);
+        padding: 4px 10px; font: 11px/1.3 var(--mono); cursor: pointer; transition: background 0.12s, color 0.12s;
       }
-      .pill.dim { color: var(--muted); }
-      .pill:hover { border-color: #3a424c; }
-      .order-top .spacer { margin-left: auto; color: var(--muted); }
-      form.order { padding: 8px 10px 10px; display: grid; gap: 6px; }
-      .order-tabs { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line-soft); padding-bottom: 6px; }
+      .seg .pill { padding: 4px 12px; }
+      .seg .pill.on { background: #2b3139; color: var(--text); font-weight: 600; }
+      .seg .pill.dim { color: var(--muted); }
+      .seg .pill:hover, .pill:hover { color: var(--text); }
+      .lev-pill {
+        color: var(--accent); background: rgba(240, 185, 11, 0.08); border-color: rgba(240, 185, 11, 0.28);
+        font-weight: 600; padding: 4px 9px; white-space: nowrap;
+      }
+      .lev-pill::after { content: '▾'; margin-left: 3px; font-size: 9px; opacity: 0.75; }
+      .lev-pill:hover { background: rgba(240, 185, 11, 0.14); border-color: rgba(240, 185, 11, 0.45); }
+      .order-top .spacer { margin-left: auto; }
+      .order-top .more {
+        background: transparent; border: 0; color: var(--muted); font: 16px/1 var(--mono);
+        padding: 2px 4px; cursor: pointer; border-radius: 4px;
+      }
+      .order-top .more:hover { color: var(--text); background: var(--panel-2); }
+      form.order { padding: 10px; display: grid; gap: 9px; }
+      .order-tabs { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--line-soft); padding-bottom: 7px; }
       .order-tabs button {
         background: none; border: 0; color: var(--muted); font-size: 13px; cursor: pointer;
-        padding: 1px 0 4px; border-bottom: 2px solid transparent;
+        padding: 1px 0 4px; border-bottom: 2px solid transparent; margin-bottom: -8px; padding-bottom: 7px;
       }
       .order-tabs button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+      .order-tabs button:hover { color: var(--text); }
       .order-tabs .spacer { margin-left: auto; }
-      .order-tabs .info { color: var(--muted); font-size: 13px; }
-      .avail { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
-      .avail b { color: var(--dim); }
-      .field-label { color: var(--muted); font-size: 11px; margin-top: 2px; }
-      .field-row { display: grid; grid-template-columns: minmax(0, 1fr) 62px; gap: 6px; align-items: stretch; }
+      .order-tabs .info { color: var(--muted); font-size: 13px; cursor: help; opacity: 0.8; }
+      .avail { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; }
+      .avail b { color: var(--text); font: 11.5px/1.3 var(--mono); font-weight: 500; }
+      .field { display: grid; gap: 5px; }
+      .field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+      .field-label { color: var(--muted); font-size: 11px; }
+      .field-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; }
       .input-wrap {
         display: flex; align-items: center; gap: 6px; background: var(--bg);
-        border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; height: 32px;
+        border: 1px solid var(--line); border-radius: 4px; padding: 0 10px; height: 36px;
+        transition: border-color 0.12s, box-shadow 0.12s;
       }
-      .input-wrap:focus-within { border-color: var(--accent); }
+      .input-wrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(240, 185, 11, 0.22); }
       .input-wrap input {
         flex: 1 1 auto; min-width: 0; background: none; border: 0; outline: none;
-        color: var(--text); font: 14px/1.4 var(--mono);
+        color: var(--text); font: 13px/1.4 var(--mono);
       }
-      .input-wrap input:disabled { color: var(--muted); }
-      .input-wrap .unit { color: var(--muted); font: 12px/1 var(--mono); }
+      .input-wrap input::placeholder { color: var(--muted); opacity: 0.55; }
+      .input-wrap input:disabled { color: var(--muted); opacity: 0.7; }
+      .input-wrap .unit { color: var(--muted); font: 11px/1 var(--mono); flex: 0 0 auto; }
       .best {
-        background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px;
-        color: var(--dim); font-size: 11px; cursor: pointer;
+        background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 0 10px; height: 36px;
+        color: var(--accent); font: 11px/1 var(--mono); cursor: pointer; white-space: nowrap; transition: background 0.12s, border-color 0.12s;
       }
-      .best:hover { color: var(--text); }
-      /* 百分比滑杆（25% 一档的菱形刻度 + 可拖动的手柄） */
-      .pct-slider { position: relative; height: 26px; margin: 2px 0 0; }
-      .pct-slider .track { position: absolute; left: 5px; right: 5px; top: 12px; height: 1px; background: var(--line); }
+      .best:hover { background: rgba(240, 185, 11, 0.08); border-color: rgba(240, 185, 11, 0.4); }
+      /* 百分比档位：带 0/25/50/75/100% 文字的圆点滑轨 */
+      .pct-slider { position: relative; height: 36px; margin: 2px 0 0; user-select: none; cursor: pointer; }
+      .pct-slider .track { position: absolute; left: 6px; right: 6px; top: 12px; height: 3px; border-radius: 2px; background: var(--panel-2); pointer-events: none; }
       .pct-slider .tick {
-        position: absolute; top: 9px; width: 7px; height: 7px; margin-left: -3.5px;
-        border: 1px solid var(--muted); background: var(--panel); transform: rotate(45deg); cursor: pointer;
+        position: absolute; top: 8px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
+        border: 1px solid #4b5563; background: var(--panel); cursor: pointer; box-sizing: border-box;
       }
+      .pct-slider .tick::after {
+        content: attr(data-pct) '%'; position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+        font: 10px/1 var(--mono); color: var(--muted); white-space: nowrap;
+      }
+      .pct-slider .tick[data-pct='0']::after { left: 0; transform: none; }
+      .pct-slider .tick[data-pct='100']::after { left: auto; right: 0; transform: none; }
       .pct-slider .tick.on { border-color: var(--accent); background: var(--accent); }
+      .pct-slider .tick.on::after { color: var(--text); }
       .pct-slider .tick:hover { border-color: var(--text); }
-      .leverage { display: grid; grid-template-columns: 32px 1fr 34px; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; }
-      .leverage input[type='range'] { width: 100%; accent-color: var(--accent); }
-      .leverage b { color: var(--dim); font: 12px/1 var(--mono); }
-      .checks { display: flex; gap: 14px; color: var(--dim); font-size: 11px; flex-wrap: wrap; }
-      .checks label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-      .checks input { accent-color: var(--accent); }
+      .leverage {
+        display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+        padding: 6px 10px; background: rgba(255, 255, 255, 0.018); border: 1px solid var(--line-soft); border-radius: 4px;
+        color: var(--muted); font-size: 11px;
+      }
+      .leverage input[type='range'] { width: 100%; accent-color: var(--accent); height: 16px; }
+      .leverage b { color: var(--text); font: 600 12px/1 var(--mono); min-width: 30px; text-align: right; }
+      .checks { display: flex; gap: 16px; color: var(--dim); font-size: 12px; flex-wrap: wrap; align-items: center; }
+      .checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+      .checks label:hover { color: var(--text); }
+      .checks input[type='checkbox'] {
+        -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin: 0; padding: 0;
+        border: 1px solid #414a56; border-radius: 3px; background: var(--bg); position: relative; cursor: pointer;
+        transition: background 0.12s, border-color 0.12s;
+      }
+      .checks input[type='checkbox']:hover { border-color: var(--muted); }
+      .checks input[type='checkbox']:checked { background: var(--accent); border-color: var(--accent); }
+      .checks input[type='checkbox']:checked::after {
+        content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px;
+        border: solid #12161c; border-width: 0 2px 2px 0; transform: rotate(45deg);
+      }
       .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
       .row-2 input {
-        background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
-        color: var(--text); padding: 6px 8px; font: 12px/1.4 var(--mono);
+        background: var(--bg); border: 1px solid var(--line); border-radius: 4px; height: 32px;
+        color: var(--text); padding: 0 9px; font: 12px/1.4 var(--mono); outline: none;
       }
-      .submit { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px; }
-      .submit button { border: 0; border-radius: 4px; padding: 10px 0; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; }
+      .row-2 input:focus { border-color: var(--accent); }
+      .row-2 input::placeholder { color: var(--muted); opacity: 0.55; }
+      .submit { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 2px; }
+      .submit button {
+        border: 0; border-radius: 4px; height: 38px; color: #fff; font: 600 13px/1 -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+        cursor: pointer; letter-spacing: 0.2px; transition: filter 0.12s, transform 0.06s;
+      }
       .submit .buy { background: var(--up); }
       .submit .sell { background: var(--down); }
       .submit button:hover { filter: brightness(1.08); }
-      .hintline { color: var(--muted); font-size: 11px; min-height: 15px; }
+      .submit button:active { filter: brightness(0.95); transform: translateY(1px); }
+      .hintline { color: var(--muted); font-size: 10.5px; line-height: 1.45; min-height: 15px; opacity: 0.85; }
 
       /* 账户 */
       .account { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px 10px; }
@@ -595,10 +642,13 @@
       <section class="order-col">
         <div class="order-panel">
           <div class="order-top">
-            <button type="button" class="pill" data-margin="cross" data-i18n="order.cross">全仓</button>
-            <button type="button" class="pill dim" data-margin="isolated" data-i18n="order.isolated">逐仓</button>
-            <button type="button" class="pill" id="o-lev-pill" title="杠杆">10x</button>
-            <span class="spacer">···</span>
+            <div class="seg" role="group" aria-label="保证金模式">
+              <button type="button" class="pill on" data-margin="cross" data-i18n="order.cross">全仓</button>
+              <button type="button" class="pill dim" data-margin="isolated" data-i18n="order.isolated">逐仓</button>
+            </div>
+            <button type="button" class="pill lev-pill" id="o-lev-pill" title="调整杠杆">10x</button>
+            <span class="spacer"></span>
+            <button type="button" class="more" title="更多" aria-label="更多">⋯</button>
           </div>
           <form class="order" id="order-form" onsubmit="return false">
             <div class="order-tabs" id="order-tabs">
@@ -608,14 +658,18 @@
               <span class="info" title="限价单以指定价格挂单；市价单立即成交">ⓘ</span>
             </div>
             <div class="avail"><span data-i18n="order.available">可用</span><b id="o-avail">-</b></div>
-            <div class="field-label" data-i18n="order.price">委托价格</div>
-            <div class="field-row">
-              <div class="input-wrap"><input id="o-price" class="mono" type="text" inputmode="decimal" /><span class="unit">USDT</span></div>
-              <button type="button" class="best" id="o-best" data-i18n="order.best">最优价</button>
+            <div class="field">
+              <div class="field-head"><span class="field-label" data-i18n="order.price">委托价格</span></div>
+              <div class="field-row">
+                <div class="input-wrap"><input id="o-price" class="mono" type="text" inputmode="decimal" placeholder="0.00" /><span class="unit">USDT</span></div>
+                <button type="button" class="best" id="o-best" data-i18n="order.best">最优价</button>
+              </div>
             </div>
-            <div class="field-label" data-i18n="order.size">数量</div>
-            <div class="input-wrap"><input id="o-size" class="mono" type="text" inputmode="decimal" value="0.5" /><span class="unit">SYN</span></div>
-            <div class="pct-slider" id="o-pct" title="按可用保证金的百分比填数量"></div>
+            <div class="field">
+              <div class="field-head"><span class="field-label" data-i18n="order.size">数量</span></div>
+              <div class="input-wrap"><input id="o-size" class="mono" type="text" inputmode="decimal" value="0.5" /><span class="unit">SYN</span></div>
+              <div class="pct-slider" id="o-pct" title="按可用保证金的百分比填数量"></div>
+            </div>
             <div class="leverage">
               <label data-i18n="order.leverage">杠杆</label>
               <input id="o-lev" type="range" min="1" max="50" value="10" />
@@ -3461,6 +3515,9 @@
             const id = event.target.getAttribute && event.target.getAttribute('data-cancel');
             if (id) this.cancelOrder(id);
           });
+          // 初始把委托价预填成最新价（真实盘面的默认态；空输入框看起来像坏了）
+          const priceInput = document.getElementById('o-price');
+          if (priceInput && !priceInput.value) priceInput.value = String(TerminalPage.round2(this.price));
         }
 
         /**

@@ -1379,3 +1379,10 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - 终端页现在的自绘只剩业务：OHLC 抬头（`.ohlc`）、副图图例（volume/indicator 行）、倒计时/行情条、下单与撮合、画线工具条。
 - 准星价签与最新价签的避让：`syncPriceTagCollision(lastY)` 用 `crosshairView.pointer()`（price pane 的 `cp.y`）+ `chrome.ptag.offsetHeight` 判定后切 `chrome.ltag.style.display`。
 - `scripts/bench-1m.mjs`：`node scripts/bench-1m.mjs [count]`，headless Chromium 建图 + appendData 均值 + 落墨；不是门禁测试。
+
+## 下单面板视觉规范（2026-12-20）
+
+- 参考 TradingView Order Ticket 与主流合约下单区：分段保证金模式、强调色杠杆胶囊、36px 输入框 + 聚焦描边、透明底「最优价」次按钮、带百分比文字的圆点档位滑轨、自绘深色复选框（`appearance:none` + 勾选伪元素）、38px 买卖按钮。
+- `buildPctSlider` 的 DOM 仍是 `.track` + `.tick[data-pct]`（0/25/50/75/100），百分比文字由 CSS `::after { content: attr(data-pct) '%' }` 生成；交互（点击 / 拖拽吸附）逻辑未改。
+- 初始委托价在 `bindOrderForm` 末尾预填为最新价（避免空输入框像坏了）；e2e 仍通过 `#o-price` fill 覆盖。
+- workbench `#png-preview` 初始 `display:none`，`exportPng()` 设置 src 后再显示。

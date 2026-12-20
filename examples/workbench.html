@@ -45,7 +45,7 @@
       <div class="card"><h2>状态</h2><div id="status" class="status">就绪</div></div>
       <div class="card"><h2>预警日志</h2><div id="alerts-log"></div></div>
       <div class="card"><h2>CSV 预览</h2><pre id="csv-preview"></pre></div>
-      <div class="card"><h2>PNG 预览</h2><img id="png-preview" alt="导出预览" /></div>
+      <div class="card"><h2>PNG 预览</h2><img id="png-preview" alt="导出预览" style="display:none" /></div>
     </aside>
   </div>
   <script src="../node_modules/ice-render/dist/index.umd.js"></script>
@@ -200,7 +200,9 @@
         const svg = document.querySelector('.ice-shell-layer svg');
         ICETradingChart.exportChartPNG(chart, { drawings: svg || null }).then((url) => {
           this.lastPng = url;
-          document.getElementById('png-preview').src = url;
+          const preview = document.getElementById('png-preview');
+          preview.src = url;
+          preview.style.display = 'block';
           this.setStatus(url && url.indexOf('data:image/') === 0 ? 'PNG 已导出' : 'PNG 导出失败');
         });
         this.setStatus('PNG 导出中…');
