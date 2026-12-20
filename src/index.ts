@@ -362,6 +362,31 @@ export type {
   TradeTapeOptions,
 } from './trading';
 
+// 工程化：i18n / 无障碍 / 触屏 / 数据契约
+export {
+  applyLocale,
+  getLocale,
+  isRtlLocale,
+  listLocales,
+  messagesForLocale,
+  registerLocale,
+  resolveLocale,
+} from './i18n';
+export type { LocaleDescriptor, LocaleDirection } from './i18n';
+export { createA11yDataTable } from './a11y';
+export type { A11yDataTableHandle, A11yDataTableOptions } from './a11y';
+export { createTouchGestures } from './touch';
+export type { TouchGestureInfo, TouchGesturesHandle, TouchGesturesOptions } from './touch';
+export { createHistoryPager } from './datafeed';
+export type {
+  BarsSubscriptionParams,
+  HistoryPage,
+  HistoryPagerHandle,
+  HistoryPagerOptions,
+  HistoryRequest,
+  TradingDataProvider,
+} from './datafeed';
+
 // 外壳组件（DOM 覆盖层）
 export {
   canvasOfChart,

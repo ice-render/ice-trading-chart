@@ -24,7 +24,7 @@
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **394**（35 套）；e2e 44 → **49** 条全绿。
+- 单测 287 → **401**（36 套）；e2e 44 → **49** 条全绿。
 
 ### 画线 N 点框架（第三批）
 
@@ -71,6 +71,14 @@
   - `createTradeTape`：逐笔成交列表（`push / setData / clear / list / destroy`，新数据在前、按方向着色、上限裁剪、`formatMarketTime` 时间列）。
 - 新增 `tests/trading.test.ts`（9 条）。
 - 本批未做：示例页的下单面板 / 撮合模拟尚未改走适配器与新交易层（页面仍自带模拟）。
+
+### 工程化：i18n / 无障碍 / 触屏 / 数据契约（第八批）
+
+- **`src/i18n.ts`**：locale 注册表（zh / zh-TW / en / ja / ko / es / ar / he），`registerLocale / resolveLocale / getLocale / listLocales / isRtlLocale / applyLocale / messagesForLocale`；前缀 / 繁体解析、RTL 标记、`applyLocale` 写 `lang / dir`。
+- **`src/a11y.ts`**：`createA11yDataTable` — 把上游 `getDataTable()` 渲染为真实 `<table>`（caption / thead / tbody，最多 `maxRows` 行）。
+- **`src/touch.ts`**：`createTouchGestures` — 双指捏合 `onPinch(factor, info)` + 双指平移 `onPan(dx, dy, info)`；第二指落下即建立基线、只统计 touch 指针、抬起重置。
+- **`src/datafeed.ts`**：`TradingDataProvider` 契约（`loadHistory / subscribeBars / subscribeDepth / searchSymbols`）+ `createHistoryPager`（首页 / 翻页去重 / 并发保护 / `maxBars` 裁剪 / 游标推进 / reset）。
+- 新增 `tests/engineering.test.ts`（7 条）。
 
 ### 本批未完成（下一批）
 

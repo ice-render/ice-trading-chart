@@ -331,6 +331,10 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |
+| `registerLocale / resolveLocale / getLocale / listLocales / isRtlLocale / applyLocale / messagesForLocale` | i18n locale 注册表（zh / zh-TW / en / ja / ko / es / ar / he；RTL 标记；`applyLocale` 写 `lang/dir`） |
+| `createA11yDataTable({ chart, container, maxRows })` | 无障碍数据表：把上游 `getDataTable()` 渲染成 `<table>`（caption / thead / tbody） |
+| `createTouchGestures({ element, onPinch, onPan })` | 双指捏合 / 双指平移手势识别（与图表解耦） |
+| `createHistoryPager({ provider, symbol, interval, pageSize, maxBars })` | 历史分页：`loadInitial / loadMore / bars / hasMore / loading / cursor / reset`（去重 / 并发保护 / 上限裁剪 / 游标推进）；`TradingDataProvider` 契约（loadHistory / subscribeBars / subscribeDepth / searchSymbols） |
 | `createTradeLayer({ chart, adapter, tickSize, ... })` | 图表交易层：订单线 / 持仓线 / 止损线 / 止盈线（可拖拽改价，吸附 `tickSize`，回调 `adapter.modifyOrder / modifyPosition`）、成交标记；`setData / upsertOrder / removeOrder / upsertPosition / removePosition / setFills / lines / refresh / destroy` |
 | `createTradeTape({ container, maxRows, precision })` | 逐笔成交组件：`push / setData / clear / list / destroy`，按方向着色、超出上限裁最旧 |
 | `unrealizedPnl / positionMargin / positionRoe / liquidationPrice / estimatedMargin / snapToTick` | 仓位 / 保证金 / ROE / 强平（逐仓简化口径） / tick 吸附纯函数 |

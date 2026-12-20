@@ -1326,3 +1326,11 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - 拖拽在 `window` 上监听 pointermove/up（指针移出线也能连续拖）；拖回出发价不调适配器；`tickSize` 吸附用 `snapToTick`。
 - 交易层 `zIndex = 5`（压过画线层 2 / 准星 4），覆盖层 `pointer-events: none`，只有线本身吃事件。
 - 测试色值断言同时接受 hex 与 rgb（jsdom 与浏览器归一化不同，实测踩到）。
+
+## 工程化模块（2026-12-20 第八批起）
+
+- `src/i18n.ts` 只登记 locale 元数据与文案映射；新增语言：`registerLocale({ code, label, dir, intlLocale, messages })`，文案回退英文。
+- `src/a11y.ts` 调上游 `chart.getDataTable({ maxDataNodesPerSeries })`（失败时安全给空表）；表格可重建不监听事件，宿主在视图变化后调 `refresh()`。
+- `src/touch.ts` 是纯手势识别（不直接碰图表）；第二指 pointerdown 时重置基线；mouse 指针默认忽略。
+- `src/datafeed.ts` 的 `createHistoryPager` 只在 `loadMore` 时向更早翻页；`maxBars` 裁剪保留**最近**的一段；`loadMore` 并发调用直接返回 0。
+- 测试：`tests/engineering.test.ts`（7 条）。
