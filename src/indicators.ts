@@ -65,6 +65,7 @@ export {
   SMMA_INDICATOR,
   STOCHRSI_INDICATOR,
   SUPERTREND_INDICATOR,
+  PIVOT_INDICATOR,
   VWAP_INDICATOR,
   VWMA_INDICATOR,
   WILLR_INDICATOR,
@@ -100,6 +101,10 @@ export {
 } from './indicators/volatility';
 export type { IchimokuResult } from './indicators/volatility';
 export { mfi, obv, vwap } from './indicators/volume';
+export { pivotLevels, pivotPoints } from './indicators/pivot';
+export type { PivotLevels, PivotMethod, PivotPointResult } from './indicators/pivot';
+export { volumeProfile } from './indicators/profile';
+export type { VolumeProfileBin, VolumeProfileOptions, VolumeProfileResult } from './indicators/profile';
 
 // 控制器
 export {
