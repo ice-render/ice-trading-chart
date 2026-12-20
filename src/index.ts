@@ -332,6 +332,8 @@ export type {
 } from './alerts';
 export { createReplayController } from './replay';
 export type { ReplayController, ReplayEvent, ReplayOptions, ReplayScheduler, ReplayState } from './replay';
+export { createReplayBar } from './replayBar';
+export type { ReplayBarHandle, ReplayBarOptions } from './replayBar';
 
 // 交易执行层
 export {
