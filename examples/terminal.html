@@ -4087,8 +4087,8 @@
           host.addEventListener('contextmenu', (event) => this.onAxisContextMenu(event));
           host.addEventListener('pointerdown', (event) => this.onAxisDragStart(event, host));
           host.addEventListener('pointermove', (event) => this.onAxisDragMove(event));
-          host.addEventListener('pointerup', () => this.onAxisDragEnd());
-          host.addEventListener('pointercancel', () => this.onAxisDragEnd());
+          host.addEventListener('pointerup', (event) => this.onAxisDragEnd(event));
+          host.addEventListener('pointercancel', (event) => this.onAxisDragEnd(event));
         }
 
         /**
@@ -4132,8 +4132,29 @@
           this.syncChrome(true);
         }
 
-        onAxisDragEnd() {
+        onAxisDragEnd(event) {
           if (!this.axisDrag) return;
+          // pointerup / pointercancel 也带最终坐标：快速拖动时最后一两个 pointermove 可能被合并/丢弃，
+          // 不补这一笔的话「拖回出发点」会停在上一步（实测偶发：域偏 50~100、span 差 50+）
+          if (event && typeof event.clientY === 'number') {
+            const chart = this.stack ? this.stack.chartOf(this.axisDrag.pane) : null;
+            const local = this.paneLocalY(this.axisDrag.pane, event.clientY);
+            if (chart && local !== null && ICETradingChart.applyValueAxisScale(chart, this.axisDrag.scale, local)) {
+              this.chromeSig = '';
+              this.syncChrome(true);
+              // 拖拽期间 zoom:change 排的 rAF 视图刷新生效时会把「还原快照」的窗口按当前档数再取整一次
+              // （偶发差一档 50：实测 [42000,42700] → [42000,42650]）—— 松手这一笔已经同步还原，取消它
+              if (this.viewFrame) {
+                cancelAnimationFrame(this.viewFrame);
+                this.viewFrame = null;
+              }
+              // 松手后按「当前状态」重新求值一次 option（自动量程时用 fresh 的 visiblePriceRange + tickCount，
+              // 不沿用拖拽途中 rAF 烘进 option 的旧 tickCount —— 否则自动域会偶尔少掉一档）
+              this.stack.refresh({ animate: false, preserveView: true });
+              this.chromeSig = '';
+              this.syncChrome(true);
+            }
+          }
           this.axisDrag = null;
           this.syncCursor();
         }

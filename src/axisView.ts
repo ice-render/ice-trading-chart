@@ -137,6 +137,14 @@ export interface ValueAxisScale {
   domain: [number, number];
   /** 这一轮拖拽有没有真的改过窗口：拖回出发点时靠它决定「还原快照」还是「什么都别做」。 */
   applied?: boolean;
+  /**
+   * 按下时 y 轴是否处于**自动量程**（视图里没有手动 y 窗口）。
+   *
+   * 自动量程的域可能比「完整数据域」更宽（nice 取整 + 留白）；而 `setDomain('y', snapshot)`
+   * 会夹到完整数据域里，还原时会少掉边缘那半档（实测 [41400,42800] → [41400,42700]）。
+   * 自动量程时改用「清视图状态」还原（与 `resetAutoScale` 同一条路），才能一根不差地回到原样。
+   */
+  auto?: boolean;
 }
 
 /**
@@ -152,7 +160,14 @@ export function beginValueAxisScale(chart: ICEChart, startY: number): ValueAxisS
   const d1 = Number(domain[1]);
   const y = Number(startY);
   if (!(d1 > d0) || !isFinite(y)) return null;
-  return { startY: y, bottom: plot.y + plot.height, height: plot.height, domain: [d0, d1] };
+  let auto = false;
+  try {
+    const snapshot = typeof (chart as any).toJSON === 'function' ? (chart as any).toJSON() : null;
+    auto = !!(snapshot && snapshot.view && snapshot.view.y === null);
+  } catch (error) {
+    auto = false;
+  }
+  return { startY: y, bottom: plot.y + plot.height, height: plot.height, domain: [d0, d1], auto };
 }
 
 /**
@@ -187,7 +202,16 @@ export function applyValueAxisScale(chart: ICEChart, scale: ValueAxisScale, y: n
   if (Math.abs(coeff - 1) < 1e-3) {
     if (!scale.applied) return false;
     scale.applied = false;
-    chart.setDomain('y', [scale.domain[0], scale.domain[1]], 'zoom');
+    if (scale.auto) {
+      // 自动量程：清掉手动 y 视图状态（保留 x 窗口），回到按下前那一份自动域（含 nice / 留白）
+      const xDomain = chart.getDomain('x');
+      chart.silent(() => {
+        chart.setOption(chart.getOption(), { animate: false, preserveView: false });
+        if (xDomain && xDomain.length >= 2) chart.setDomain('x', [xDomain[0], xDomain[xDomain.length - 1]], 'api');
+      });
+    } else {
+      chart.setDomain('y', [scale.domain[0], scale.domain[1]], 'zoom');
+    }
     return true;
   }
   scale.applied = true;

@@ -1349,3 +1349,9 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - `terminal.html` 的 `priceScaleAxis()`：percent 传 `baseValue = percentBase()` 并保留 `±0.00%` formatter；indexed 用同一基期与 `toFixed(2)` formatter；invert 与四类比例尺正交（`priceScaleInvert` 字段，右键项切换）。
 - 新增 e2e：`e2e/axis-scales.spec.ts`；`terminal-pan.spec.ts` 的百分比标签正则改为 `^[+-]?\d+\.\d{2}%$`（0.00% 无符号）。
 - ⚠️ 上游尚未发版：`package.json` 的 peer / dev 版本暂不改；发新 `ice-chart` 后再对齐。
+
+## 标尺拖拽与自动量程还原（2026-12-20 修复）
+
+- `beginValueAxisScale` 记录 `auto`（`chart.toJSON().view.y === null`）；拖回出发点时自动量程走 `setOption(preserveView:false)+还原x`（不能 `setDomain('y', snapshot)` —— 会被 `clampAxisDomain` 夹到 fullDomain 少一档），手动量程才走快照 `setDomain('y', ..., 'zoom')`。
+- 终端 `onAxisDragEnd(event)` 用 pointerup 的 `event.clientY` 补最后一笔并取消 `viewFrame`；`src/shell/axisGestures.ts` 同口径。
+- 标尺拖拽 e2e 基准窗口要等自动量程稳定后读；还原断言允许自动量程重取整差一档（手动量程精确还原由 `tests/axisView.test.ts` 守）。
