@@ -20,6 +20,7 @@ import {
   ROC_INDICATOR,
 } from './momentum';
 import { OBV_INDICATOR, MFI_INDICATOR, VWAP_INDICATOR } from './volume';
+import { PIVOT_INDICATOR } from './pivot';
 
 /**
  * 内置指标（第一版：把原来的 5 个接入注册表）。
@@ -208,6 +209,7 @@ export const BUILTIN_INDICATORS: IndicatorDescriptor[] = [
   OBV_INDICATOR,
   MFI_INDICATOR,
   VWAP_INDICATOR,
+  PIVOT_INDICATOR,
 ];
 
 export {
@@ -229,6 +231,7 @@ export {
   OBV_INDICATOR,
   MFI_INDICATOR,
   VWAP_INDICATOR,
+  PIVOT_INDICATOR,
 };
 
 let registered = false;

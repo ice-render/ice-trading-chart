@@ -320,6 +320,8 @@ hub.data(hub.keyOf('kline', { symbol: 'BTCUSDT', interval: '1m' })!);   // → C
 | `createMemoryPresetStore` / `createLocalStoragePresetStore` / `captureIndicatorPreset` / `applyIndicatorPreset` | 指标参数模板 |
 | `createChartKeyboard` / `createAxisGestures` / `createPriceLine` / `createCrosshair` / `createExtremaMarkers` / `createSessionLines` / `createSeriesLegend` / `createCountdown` | 图表外壳组件（DOM 覆盖层） |
 | `sma / ema / stdev / bollinger / macd / rsi / wma / vwma / smma / atr / psar / superTrend / keltner / donchian / ichimoku / kdj / stochRsi / cci / adx / williamsR / roc / obv / mfi / vwap` | 指标纯函数（与指标帧对齐，预热期 `null`） |
+| `pivotLevels(H, L, C, method)` / `pivotPoints(input, opts)` / 指标 `pivot` | 轴心点 P / R1-3 / S1-3（标准 / 斐波那契；按日历日取前一周期 HLC；overlay 7 条水平线，`method` 可切） |
+| `volumeProfile(source, { bins, lookback, valueAreaRatio })` | 成交量分布：按价格分桶（按高低重叠分摊）、买卖拆分、POC 与价值区（价格水平统计，不占时间轴） |
 | `sma` / `ema` / `stdev` / `bollinger` / `macd` / `rsi` / `macdRange` | 指标纯函数 |
 | `createDrawingLayer(chart, options)` | 画线图层（SVG 覆盖层，数据坐标持久化）：16 个内置工具、撤销/重做（`undo/redo/canUndo/canRedo`）、`update(id, patch)`（样式/文本/锁定/隐藏）、`serialize()` v2 + `load()` 兼容 v1 数组；旧 4 工具行为与 API 不变 |
 | `registerDrawingTool` / `getDrawingTool` / `listDrawingTools` / `requiredPoints` | 画线工具注册表：工具 = 锚点数 + `geometry(points, ctx, drawing)`；`clipLine` 做射线/直线到绘图区的裁切 |
@@ -386,7 +388,7 @@ const overlays = indicators.overlaySeries(); // 主图叠加系列
 const pane = indicators.paneBuild('indicator'); // { series, annotation, axis }
 ```
 
-内置 23 个指标：`ma / ema / boll / macd / rsi` + `wma / vwma / smma / atr / psar / supertrend / keltner / donchian / ichimoku / kdj / stochrsi / cci / adx / willr / roc / obv / mfi / vwap`。
+内置 24 个指标：`ma / ema / boll / macd / rsi` + `wma / vwma / smma / atr / psar / supertrend / keltner / donchian / ichimoku / kdj / stochrsi / cci / adx / willr / roc / obv / mfi / vwap / pivot`。
 每个指标都是纯函数 + 描述符，测试用固定样本对拍；可叠加多个副图指标到同一块 pane（轴域自动合并）。
 
 ## 图表外壳组件（DOM 覆盖层）

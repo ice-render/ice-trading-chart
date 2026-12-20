@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Pivot Points 与 Volume Profile（第十五批）
+
+- **Pivot Points**（`src/indicators/pivot.ts`）：`pivotLevels(H, L, C, method)` / `pivotPoints(input, { method, days })`（按类目 key 的日历日分组，用前一周期的 HLC 算 P / R1-3 / S1-3；标准与斐波那契两套算法）；注册指标 `pivot`（overlay，7 条水平线，`method` 可选 standard/fib）；内置指标 23 → **24**。
+- **Volume Profile**（`src/indicators/profile.ts`）：`volumeProfile(source, { bins, lookback, valueAreaRatio })` —— 按价格区间分桶、按高低重叠分摊成交量、买卖拆分、POC（并列取低价桶）、价值区（从 POC 向两侧扩展到 ≥ ratio×总量）；**价格水平统计**，不注册进时间对齐注册表。
+- 新增 `tests/indicators-extra.test.ts`（6 条）；单测 407 → **413**。
+
 ### 基线图 / HLC 面积（第十四批）
 
 - 新增 `src/series/AreaVariants.ts`：

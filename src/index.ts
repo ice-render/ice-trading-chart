@@ -271,7 +271,10 @@ export {
   williamsR,
   wma,
 } from './indicators';
-export type { AdxResult, IchimokuResult, KdjResult } from './indicators';
+export { PIVOT_INDICATOR, pivotLevels, pivotPoints } from './indicators';
+export type { AdxResult, IchimokuResult, KdjResult, PivotLevels, PivotMethod, PivotPointResult } from './indicators';
+export { volumeProfile } from './indicators';
+export type { VolumeProfileBin, VolumeProfileOptions, VolumeProfileResult } from './indicators';
 
 // 时间工具（时区 / 会话日历）
 export { createSessionCalendar, createTimeFormatter, formatMarketTime } from './time';
