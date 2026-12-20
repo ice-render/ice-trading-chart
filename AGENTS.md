@@ -1319,3 +1319,10 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - `src/replay.ts`：`slice()` 只切 `data`（其余字段沿用源对象），不修改源；`seek` 到最后一根会把状态置 `finished`；
   `scheduler` 可注入（测试用假计时器），播放步间隔 = `stepMs / speed`（最小 1ms）。
 - 测试：`tests/alerts-replay.test.ts`（8 条）。
+
+## 交易执行层（2026-12-20 第七批起）
+
+- `src/trading.ts` 不碰撮合/账户业务：所有拖拽改价只回调 `adapter.modifyOrder / modifyPosition` 与 `onAction`，状态仍由调用方 `setData / upsert*` 回灌。
+- 拖拽在 `window` 上监听 pointermove/up（指针移出线也能连续拖）；拖回出发价不调适配器；`tickSize` 吸附用 `snapToTick`。
+- 交易层 `zIndex = 5`（压过画线层 2 / 准星 4），覆盖层 `pointer-events: none`，只有线本身吃事件。
+- 测试色值断言同时接受 hex 与 rgb（jsdom 与浏览器归一化不同，实测踩到）。

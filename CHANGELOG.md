@@ -24,7 +24,7 @@
 ### 测试
 
 - 新增 `tests/indicator-controller.test.ts`、`tests/indicators-pack.test.ts`、`tests/shell.test.ts`、`tests/indicator-ui.test.ts`；
-- 单测 287 → **385**（34 套）；e2e 44 → **49** 条全绿。
+- 单测 287 → **394**（35 套）；e2e 44 → **49** 条全绿。
 
 ### 画线 N 点框架（第三批）
 
@@ -61,6 +61,16 @@
 - **`src/replay.ts`**：`createReplayController` — 在不可变历史数据上移动光标，`slice()` 产出截断到光标的 `TradingSeriesOption`；`play / pause / toggle / step / setSpeed(0.5~50) / seek(下标|类目 key|Date) / reset`；状态 `idle|playing|paused|finished`；计时器可注入（`scheduler`）；`onBar / onStateChange / subscribe`。
 - 预警线 / 回放条等 UI 面板尚未做（库核心已就绪）；示例页未接预警面板与回放。
 - 新增 `tests/alerts-replay.test.ts`（8 条）。
+
+### 交易执行层（第七批）
+
+- **`src/trading.ts`**：
+  - 纯函数：`unrealizedPnl / positionMargin / positionRoe / liquidationPrice / estimatedMargin / snapToTick`；
+  - `BrokerAdapter` 契约（`placeOrder / modifyOrder / cancelOrder / closePosition / modifyPosition` 全可选）；
+  - `createTradeLayer`：订单线 / 持仓线 / 止损 / 止盈线（HTML 覆盖层，对齐画布，可拖拽改价、tick 吸附、回调 `modifyOrder / modifyPosition` + `onAction`）、成交标记（右缘小三角）、`setData / upsertOrder / removeOrder / upsertPosition / removePosition / setFills / lines / refresh / destroy`；
+  - `createTradeTape`：逐笔成交列表（`push / setData / clear / list / destroy`，新数据在前、按方向着色、上限裁剪、`formatMarketTime` 时间列）。
+- 新增 `tests/trading.test.ts`（9 条）。
+- 本批未做：示例页的下单面板 / 撮合模拟尚未改走适配器与新交易层（页面仍自带模拟）。
 
 ### 本批未完成（下一批）
 

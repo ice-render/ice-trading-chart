@@ -333,6 +333,35 @@ export type {
 export { createReplayController } from './replay';
 export type { ReplayController, ReplayEvent, ReplayOptions, ReplayScheduler, ReplayState } from './replay';
 
+// 交易执行层
+export {
+  createTradeLayer,
+  createTradeTape,
+  estimatedMargin,
+  liquidationPrice,
+  positionMargin,
+  positionRoe,
+  snapToTick,
+  unrealizedPnl,
+} from './trading';
+export type {
+  BrokerAdapter,
+  BrokerSnapshot,
+  OrderSide,
+  OrderStatus,
+  OrderType,
+  TradeFill,
+  TradeLayerAction,
+  TradeLayerHandle,
+  TradeLayerOptions,
+  TradeLineInfo,
+  TradeLineKind,
+  TradeOrder,
+  TradePosition,
+  TradeTapeHandle,
+  TradeTapeOptions,
+} from './trading';
+
 // 外壳组件（DOM 覆盖层）
 export {
   canvasOfChart,
