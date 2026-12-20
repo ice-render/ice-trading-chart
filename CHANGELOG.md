@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### 内核轴扩展接线：真百分比 / 指数 100 / 倒置（第十二批）
+
+- **内核 `ice-chart`（本地 link 的 `../ice-chart`，分支 `feat/axis-transform-scale`，提交 `1cf359f`）**：
+  - `ScaleType` 新增 `'percent'` / `'indexed'`；`AxisOption` 新增 `baseValue` / `invert`；
+  - 新增 `TransformScale`（域保持原始值，映射 / 反投影 / 分位换算按基期；刻度在百分比空间取整 → 真刻度）；`createScale` 支持 invert 与两种新比例尺；`layout.ts` / `ICEChart.ts` 透传 `axis.option.invert / baseValue`；`formatTick` 走 `scale.format`；
+  - 上游新增 `tests/scale/transform-scale.test.ts`（3 条），全量 **76 套 681 单测** 全绿。
+- **`examples/terminal.html`**：`priceScaleAxis()` 改用 `type:'percent' + baseValue`（保留 `±0.00%` formatter）、新增 `indexed`（`xx.xx`）与 `invert`；右键菜单加「指数 100」「倒置坐标」；`priceLabel` 支持指数口径；左侧图标条 / 既有交互不变。
+- 新增 `e2e/axis-scales.spec.ts`（2 条）；既有「百分比坐标」e2e 的标签正则放宽为允许 `0.00%`（真刻度会正好落在基期 0）。
+- ⚠️ 上游 `ice-chart` 改动尚未发 npm（本仓 dev 通过既有 `node_modules/@damoqiongqiu/ice-chart -> ../../../ice-chart` 符号链接生效）；发布新 `ice-chart` 后再把本包 peer 下限 / 依赖说明对齐。
+
 ### 回放条 UI 组件（第十一批）
 
 - 新增 `src/replayBar.ts`：`createReplayBar({ controller, container, speeds })` —— 播放/暂停、单步后退/前进、速度下拉、进度与状态，状态全部从 `ReplayController` 读并订阅自动刷新；新增 `tests/replay-bar.test.ts`（3 条）。

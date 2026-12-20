@@ -1341,3 +1341,11 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
   遵守示例页棘轮：单类 `WorkbenchPage`、字段 → 构造 → 方法、无模块级 function/let、`window.__wb` 供 e2e 读取。
 - `exportChartPNG` 在该页真实浏览器环境下验证了「画布 + 画线 SVG 合成」；单测只覆盖 `serializeDrawingSVG`。
 - 上游 `ScaleType` 扩展（真百分比 / 指数 / 倒置）评估结论：需动 `ice-chart/src/scale` + 轴 + 类型联合并重新构建上游 dist，留待内核批次。
+
+## 内核轴比例尺接线（2026-12-20 第十二批）
+
+- 本仓 `node_modules/@damoqiongqiu/ice-chart` 是指向 `../ice-chart` 的符号链接（本地 link），上游改动 `npm run build` 后本仓立即吃到 dist。
+- 上游 `ScaleType` 已加 `'percent' | 'indexed'`，`AxisOption` 加 `baseValue / invert`；`TransformScale` 内部把原始值换算成百分比/指数后走 `LinearScale`，`ticks()` 返回原始值（刻度落在整齐百分比上），`formatTick` 对两种类型调 `scale.format()`。
+- `terminal.html` 的 `priceScaleAxis()`：percent 传 `baseValue = percentBase()` 并保留 `±0.00%` formatter；indexed 用同一基期与 `toFixed(2)` formatter；invert 与四类比例尺正交（`priceScaleInvert` 字段，右键项切换）。
+- 新增 e2e：`e2e/axis-scales.spec.ts`；`terminal-pan.spec.ts` 的百分比标签正则改为 `^[+-]?\d+\.\d{2}%$`（0.00% 无符号）。
+- ⚠️ 上游尚未发版：`package.json` 的 peer / dev 版本暂不改；发新 `ice-chart` 后再对齐。

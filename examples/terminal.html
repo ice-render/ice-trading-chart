@@ -1255,6 +1255,8 @@
         chartType = 'candle';
         /** 价格轴坐标：`linear` 线性 / `log` 对数 / `percent` 百分比（相对可见窗口第一根）。 */
         priceScale = 'linear';
+        /** 数值轴是否倒置（上下翻转；与线性 / 对数 / 百分比 / 指数 100 正交）。 */
+        priceScaleInvert = false;
         /** 十字光标磁吸：横线吸附到最近的开 / 高 / 低 / 收。 */
         magnet = false;
         /** 量图上的均量线（MA5 / MA10）。 */
@@ -1662,12 +1664,28 @@
          * 这是当前引擎能力下的口径，页面里写清楚（AGENTS 也记了一条）。
          */
         priceScaleAxis() {
-          if (this.priceScale === 'log') return { type: 'log' };
+          const invert = this.priceScaleInvert ? true : undefined;
+          if (this.priceScale === 'log') return { type: 'log', invert };
           if (this.priceScale === 'percent') {
+            // 真百分比刻度：引擎按基期换算域、在整齐的百分比上落刻度（formatter 保盘面 ±0.00% 写法）
             const base = this.percentBase();
-            return { formatter: (value) => TerminalPage.pctLabel(Number(value) / base - 1) };
+            return {
+              type: 'percent',
+              baseValue: base,
+              invert,
+              formatter: (value) => TerminalPage.pctLabel(Number(value) / base - 1),
+            };
           }
-          return {};
+          if (this.priceScale === 'indexed') {
+            const base = this.percentBase();
+            return {
+              type: 'indexed',
+              baseValue: base,
+              invert,
+              formatter: (value) => (Number(value) / base * 100).toFixed(2),
+            };
+          }
+          return invert ? { invert: true } : {};
         }
 
         /** 百分比坐标的基准价：可见窗口**第一根**的收盘（主流看盘软件的口径）。 */
@@ -1682,8 +1700,9 @@
 
         /** 价格轴 / 价签上的读数：百分比坐标下写成百分比，其余照旧写价格。 */
         priceLabel(value) {
-          if (this.priceScale !== 'percent') return TerminalPage.price(value);
-          return TerminalPage.pctLabel(value / this.percentBase() - 1);
+          if (this.priceScale === 'percent') return TerminalPage.pctLabel(value / this.percentBase() - 1);
+          if (this.priceScale === 'indexed') return (value / this.percentBase() * 100).toFixed(2);
+          return TerminalPage.price(value);
         }
 
         /** 成交量轴的上下界：贴住数据 + 4% 余量（不用 nice，避免上界被抬高一截）。 */
@@ -4430,7 +4449,9 @@
             item('auto', '自动量程', false) +
             item('linear', '线性坐标', this.priceScale === 'linear') +
             item('log', '对数坐标', this.priceScale === 'log') +
-            item('percent', '百分比坐标', this.priceScale === 'percent');
+            item('percent', '百分比坐标', this.priceScale === 'percent') +
+            item('indexed', '指数 100', this.priceScale === 'indexed') +
+            item('invert', this.priceScaleInvert ? '取消倒置' : '倒置坐标', this.priceScaleInvert);
           menu.style.left = `${Math.min(event.clientX, window.innerWidth - 170)}px`;
           menu.style.top = `${Math.min(event.clientY, window.innerHeight - 150)}px`;
           menu.classList.add('open');
@@ -4452,9 +4473,15 @@
             this.syncChrome(true);
             return this.setHint('价格轴已自适应');
           }
+          if (mode === 'invert') {
+            this.priceScaleInvert = !this.priceScaleInvert;
+            this.invalidate();
+            return this.setHint(this.priceScaleInvert ? '价格轴：倒置坐标' : '价格轴：已恢复方向');
+          }
           this.priceScale = mode;
           this.invalidate();
           if (mode === 'percent') return this.setHint(`价格轴：百分比（基准 ${TerminalPage.price(this.percentBase())}）`);
+          if (mode === 'indexed') return this.setHint(`价格轴：指数 100（基准 ${TerminalPage.price(this.percentBase())}）`);
           this.setHint(mode === 'log' ? '价格轴：对数坐标' : '价格轴：线性坐标');
         }
 

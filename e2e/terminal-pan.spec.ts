@@ -1063,7 +1063,7 @@ test.describe('K 线终端示例页', () => {
     await page.waitForTimeout(400);
     const percent = await tickState(page);
     expect(percent.labels.length).toBeGreaterThan(3);
-    for (const label of percent.labels) expect(label.trim()).toMatch(/^[+-]\d+\.\d{2}%$/);
+    for (const label of percent.labels) expect(label.trim()).toMatch(/^[+-]?\d+\.\d{2}%$/);
     expect(percent.aligned, '百分比坐标下三块 pane 仍然等宽').toBe(true);
 
     await page.mouse.click(at.x, at.y, { button: 'right' });
