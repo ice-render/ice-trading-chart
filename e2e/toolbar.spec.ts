@@ -213,4 +213,59 @@ test.describe('库的工具条（终端示例页）', () => {
       })
     ).toBeTruthy();
   });
+
+  test('时区切换：类目 key / 时区时钟 / 会话状态一起换（切回本地恢复原样）', async ({ page }) => {
+    await open(page);
+    const before = await page.evaluate(() => {
+      const pg = (window as any).__page;
+      return {
+        tz: pg.timezone,
+        key: pg.candles[0].x,
+        session: document.getElementById('s-session')!.textContent,
+      };
+    });
+    expect(before.tz).toBe('');
+    expect(before.session).toMatch(/时段 (开市|休市)/);
+
+    await page.selectOption('#tz-select', 'UTC');
+    await page.waitForTimeout(600);
+    const after = await page.evaluate(() => {
+      const pg = (window as any).__page;
+      const formatter = (window as any).ICETradingChart.createTimeFormatter({ timezone: 'UTC' });
+      const first = pg.candles[0];
+      const last = pg.candles[pg.candles.length - 1];
+      const keyInUtc = (row: any) => `${formatter.date(row.at).slice(2)} ${formatter.full(row.at).slice(11, 16)}`;
+      return {
+        tz: pg.timezone,
+        keyMatches: first.x === keyInUtc(first),
+        lastKeyMatches: last.x === keyInUtc(last),
+        clock: document.getElementById('s-clock')!.textContent || '',
+        session: document.getElementById('s-session')!.textContent || '',
+        ink: (() => {
+          const canvas = pg.stack.chartOf('price').ice.canvasEl as HTMLCanvasElement;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return 0;
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let painted = 0;
+          for (let i = 3; i < data.length; i += 4) if (data[i] > 10) painted++;
+          return painted;
+        })(),
+      };
+    });
+    expect(after.tz).toBe('UTC');
+    expect(after.keyMatches, '第一根 key 按 UTC 重拼').toBe(true);
+    expect(after.lastKeyMatches, '最后一根 key 按 UTC 重拼').toBe(true);
+    expect(after.clock).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    expect(after.session).toMatch(/时段 (开市|休市)/);
+    expect(after.ink, '换时区后画布仍有落墨').toBeGreaterThan(2000);
+
+    await page.selectOption('#tz-select', '');
+    await page.waitForTimeout(500);
+    const back = await page.evaluate(() => ({
+      tz: (window as any).__page.timezone,
+      key: (window as any).__page.candles[0].x,
+    }));
+    expect(back.tz).toBe('');
+    expect(back.key, '切回本地时区恢复原 key').toBe(before.key);
+  });
 });

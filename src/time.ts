@@ -25,10 +25,16 @@ interface TimeParts {
   period: string;
 }
 
-function localParts(value: number | string | Date, options: MarketTimeOptions = {}, withSeconds = false): TimeParts | null {
-  const date = value instanceof Date ? value : new Date(value);
-  const time = date.getTime();
-  if (!isFinite(time)) return null;
+/**
+ * `Intl.DateTimeFormat` 实例缓存：构造一个 formatter 比格式化一次贵得多，而轴标签 / 准星 /
+ * 会话时钟是按帧反复调用的。键 = locale|timezone|时制|是否带秒（非法时区的结果也按该键缓存）。
+ */
+const formatterCache = new Map<string, { formatter: Intl.DateTimeFormat; dayPeriod: boolean }>();
+
+function resolveFormatter(locale: string | undefined, timezone: string | undefined, hour12: boolean, withSeconds: boolean) {
+  const key = `${locale || 'en-US'}|${timezone || ''}|${hour12 ? '12' : '24'}|${withSeconds ? 's' : 'm'}`;
+  const cached = formatterCache.get(key);
+  if (cached) return cached;
   const intlOptions: any = {
     year: 'numeric',
     month: '2-digit',
@@ -36,17 +42,28 @@ function localParts(value: number | string | Date, options: MarketTimeOptions = 
     hour: '2-digit',
     minute: '2-digit',
     ...(withSeconds ? { second: '2-digit' } : {}),
-    hour12: options.hour12 === true,
-    hourCycle: options.hour12 === true ? undefined : 'h23',
+    hour12,
+    hourCycle: hour12 ? undefined : 'h23',
   };
-  if (options.timezone) intlOptions.timeZone = options.timezone;
+  if (timezone) intlOptions.timeZone = timezone;
   let formatter: Intl.DateTimeFormat;
   try {
-    formatter = new Intl.DateTimeFormat(options.locale || 'en-US', intlOptions);
+    formatter = new Intl.DateTimeFormat(locale || 'en-US', intlOptions);
   } catch (error) {
     // 非法时区 / locale：退回本地
     formatter = new Intl.DateTimeFormat('en-US', { ...intlOptions, timeZone: undefined });
   }
+  const entry = { formatter, dayPeriod: hour12 };
+  if (formatterCache.size >= 64) formatterCache.clear();
+  formatterCache.set(key, entry);
+  return entry;
+}
+
+function localParts(value: number | string | Date, options: MarketTimeOptions = {}, withSeconds = false): TimeParts | null {
+  const date = value instanceof Date ? value : new Date(value);
+  const time = date.getTime();
+  if (!isFinite(time)) return null;
+  const { formatter, dayPeriod } = resolveFormatter(options.locale, options.timezone, options.hour12 === true, withSeconds);
   const parts: Record<string, string> = {};
   for (const part of formatter.formatToParts(date)) {
     if (part.type !== 'literal') parts[part.type] = part.value;
@@ -58,7 +75,7 @@ function localParts(value: number | string | Date, options: MarketTimeOptions = 
     hour: parts.hour || '00',
     minute: parts.minute || '00',
     second: parts.second || '00',
-    period: parts.dayPeriod || '',
+    period: dayPeriod ? parts.dayPeriod || '' : '',
   };
 }
 

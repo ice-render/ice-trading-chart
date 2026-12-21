@@ -231,6 +231,13 @@
         重放全部订阅，页面不需要知道「断过」这件事的细节。
       */
       #s-feed { cursor: pointer; user-select: none; }
+      /* 时区下拉：脚注固定高度，控件高度必须落在 30px 内（否则图表区会被挤） */
+      .chart-foot .foot-select {
+        flex: 0 0 auto; height: 20px; padding: 0 2px; border-radius: 4px;
+        border: 1px solid var(--line); background: var(--panel-2); color: var(--dim);
+        font: 11px/1.4 var(--mono); cursor: pointer;
+      }
+      .chart-foot .foot-select:hover { color: var(--text); border-color: #3a424c; }
 
       /* 图表外壳（HTML 覆盖层，几何由 syncChromeBox 对齐到主图画布） */
       .chrome { position: absolute; left: 0; top: 0; pointer-events: none; font-family: var(--mono); }
@@ -564,6 +571,14 @@
               <span><span data-i18n="foot.pushed">已推送</span> <b id="s-pushed">0</b></span>
               <span>fps <b id="s-fps">0</b></span>
               <span id="s-feed" data-i18n-title="foot.feed">行情 --</span>
+              <span><span data-i18n="foot.clock">时区时钟</span> <b id="s-clock">--</b></span>
+              <span id="s-session" data-i18n-title="foot.sessionHint">--</span>
+              <select id="tz-select" class="foot-select" data-i18n-title="foot.tz">
+                <option value="" data-i18n="tz.local">本地</option>
+                <option value="UTC" data-i18n="tz.utc">UTC</option>
+                <option value="Asia/Shanghai" data-i18n="tz.shanghai">上海</option>
+                <option value="America/New_York" data-i18n="tz.newyork">纽约</option>
+              </select>
               <span id="s-hint">滚轮缩放任一 pane · 标尺：上下拖 / 滚轮缩放、双击自适应、右键菜单 · 键盘：←→ 平移、↑↓ 价格轴、+/- 时间轴、Home 回到最新</span>
             </div>
           </div>
@@ -811,6 +826,18 @@
           en: { 秒: 'Seconds', 分钟: 'Minutes', 小时: 'Hours', 天: 'Days', 周: 'Weeks', 月: 'Months', 自定义: 'Custom' },
         };
         /**
+         * 可选时区（脚注下拉）：`id` 为空串 = 运行环境本地时区。
+         * 换时区会把 K 线的类目 key 按绝对时刻 `at` 重拼一遍（见 `setTimezone`）。
+         */
+        static TIMEZONES = [
+          { id: '', label: 'tz.local' },
+          { id: 'UTC', label: 'tz.utc' },
+          { id: 'Asia/Shanghai', label: 'tz.shanghai' },
+          { id: 'America/New_York', label: 'tz.newyork' },
+        ];
+        /** 会话日历演示时段（`createSessionCalendar`）：周一到周五 09:30–15:00（按所选时区）。 */
+        static SESSION = { open: '09:30', close: '15:00' };
+        /**
          * **页面自己的文案目录**（应用侧的那一半）。
          *
          * 库渲染的文案（提示框四价、盘口表头、指标序列名）不在这里 —— 那是库的 `TerminalMessages`
@@ -927,6 +954,17 @@
             'foot.pushed': '已推送',
             'foot.fps': 'fps',
             'foot.feed': '行情链路（点一下模拟断线）',
+            'foot.clock': '时区时钟',
+            'foot.session': '时段',
+            'foot.sessionHint': '会话日历（createSessionCalendar 演示：周一到周五 09:30–15:00，随所选时区）',
+            'foot.tz': '时区（轴标签 / 时钟 / 会话日历一起换）',
+            'tz.local': '本地',
+            'tz.utc': 'UTC',
+            'tz.shanghai': '上海',
+            'tz.newyork': '纽约',
+            'session.open': '开市',
+            'session.closed': '休市',
+            'session.holiday': '节假日',
             'feed.label': '行情',
             'feed.idle': '未连接',
             'feed.connecting': '连接中',
@@ -1045,6 +1083,17 @@
             'foot.pushed': 'Pushed',
             'foot.fps': 'fps',
             'foot.feed': 'Market feed (click to simulate a drop)',
+            'foot.clock': 'Market clock',
+            'foot.session': 'Session',
+            'foot.sessionHint': 'Session calendar (createSessionCalendar demo: Mon–Fri 09:30–15:00 in the selected timezone)',
+            'foot.tz': 'Timezone (axis labels / clock / session calendar)',
+            'tz.local': 'Local',
+            'tz.utc': 'UTC',
+            'tz.shanghai': 'Shanghai',
+            'tz.newyork': 'New York',
+            'session.open': 'Open',
+            'session.closed': 'Closed',
+            'session.holiday': 'Holiday',
             'feed.label': 'Feed',
             'feed.idle': 'idle',
             'feed.connecting': 'connecting',
@@ -1317,6 +1366,16 @@
         volumeMa = true;
         /** 跨天的会话分隔线。 */
         sessionLines = true;
+        /** 时区（空串 = 本地）：K 线类目 key / 轴标签 / 时钟 / 会话日历统一用它。 */
+        timezone = '';
+        /** 绑定时区的时间格式化器（库侧 createTimeFormatter；内部缓存 Intl 实例，轴刻度反复调也便宜）。 */
+        timeFormatter = ICETradingChart.createTimeFormatter({ timezone: undefined });
+        /** 会话日历（库侧 createSessionCalendar；换时区时重建）。 */
+        sessionCalendar = ICETradingChart.createSessionCalendar({
+          timezone: undefined,
+          open: TerminalPage.SESSION.open,
+          close: TerminalPage.SESSION.close,
+        });
         /** 指标参数（「指标」面板里可改）。 */
         macdParams = { fast: 12, slow: 26, signal: 9 };
         rsiPeriod = 14;
@@ -1918,21 +1977,18 @@
          * 按当前可见跨度决定 —— key 要稳定，显示要跟着窗口变，两件事不能混在一个字符串里。
          */
         keyOf(at) {
-          const date = new Date(at);
-          const yy = String(date.getFullYear()).slice(2);
-          const mo = TerminalPage.pad2(date.getMonth() + 1);
-          if (this.interval.ms >= 30 * 86400e3) return `${yy}-${mo}`;
-          const md = `${mo}-${TerminalPage.pad2(date.getDate())}`;
-          if (this.interval.ms >= 86400e3) return `${yy}-${md}`;
+          const interval = this.interval;
+          // 走库侧的时区格式化器（`createTimeFormatter`）：默认本地时区，与旧版 Date getter 写法同格式；
+          // 选了 UTC / 上海 / 纽约后，整条类目轴跟着时区走。
+          const date = this.timeFormatter.date(at);
+          if (interval.ms >= 30 * 86400e3) return date.slice(2, 7);
+          const short = date.slice(2);
+          if (interval.ms >= 86400e3) return short;
+          const full = this.timeFormatter.full(at);
           // 秒级周期**必须带秒**：类目轴按字符串去重，同一分钟里的两根会塌缩成一根
           // （AGENTS「类目轴的两个硬约束」第 1 条，实测踩到过）
-          if (this.interval.ms < 60e3) {
-            return (
-              `${yy}-${md} ${TerminalPage.pad2(date.getHours())}:` +
-              `${TerminalPage.pad2(date.getMinutes())}:${TerminalPage.pad2(date.getSeconds())}`
-            );
-          }
-          return `${yy}-${md} ${TerminalPage.pad2(date.getHours())}:${TerminalPage.pad2(date.getMinutes())}`;
+          if (interval.ms < 60e3) return `${short} ${full.slice(11)}`;
+          return `${short} ${full.slice(11, 16)}`;
         }
 
         /**
@@ -2651,6 +2707,9 @@
           // 脚注上的行情状态：点一下把连接掐掉，看客户端自己重连 + 重放订阅
           const chip = document.getElementById('s-feed');
           if (chip) chip.addEventListener('click', () => this.simulateFeedDrop());
+          // 脚注时区下拉：轴标签 / 时钟 / 会话日历一起切（见 setTimezone）
+          const tzSelect = document.getElementById('tz-select');
+          if (tzSelect) tzSelect.addEventListener('change', () => this.setTimezone(tzSelect.value));
           this.bindToolbar();
           this.bindOrderForm();
           this.bindBottomTabs();
@@ -3691,7 +3750,7 @@
                 // ⚠️ 一帧里「收盘 + 起新的一根」是两条报文，但合并后只会剩最后一条（append）。
                 // 所以这里从 store 里把**最后两根**都捞出来同步 —— 否则收盘那根的收/高/低/量
                 // 会漏掉，画面上「上一根收在哪」和「下一根从哪开」就对不上。
-                for (const row of change.data.bars().slice(-2)) this.mergeCandle(row);
+                for (const row of change.data.recent(2)) this.mergeCandle(row);
                 this.ensureFutureSlots();
                 dataChanged = true;
               } else if (change.kind === 'update' || change.kind === 'close') {
@@ -3928,15 +3987,102 @@
         /** 类目 key → 时间戳（新增的 K 需要它来算「下一根」）。 */
         atOfKey(key) {
           const text = String(key);
+          const full = /^(\d{2})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(text);
+          if (full) {
+            return this.wallTime(2000 + +full[1], +full[2], +full[3], +full[4], +full[5], +full[6]);
+          }
           const minute = /^(\d{2})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(text);
           if (minute) {
-            return new Date(2000 + +minute[1], +minute[2] - 1, +minute[3], +minute[4], +minute[5]).getTime();
+            return this.wallTime(2000 + +minute[1], +minute[2], +minute[3], +minute[4], +minute[5], 0);
           }
           const day = /^(\d{2})-(\d{2})-(\d{2})$/.exec(text);
-          if (day) return new Date(2000 + +day[1], +day[2] - 1, +day[3]).getTime();
+          if (day) return this.wallTime(2000 + +day[1], +day[2], +day[3], 0, 0, 0);
           const month = /^(\d{2})-(\d{2})$/.exec(text);
-          if (month) return new Date(2000 + +month[1], +month[2] - 1, 1).getTime();
+          if (month) return this.wallTime(2000 + +month[1], +month[2], 1, 0, 0, 0);
           return Date.now();
+        }
+
+        /**
+         * 「所选时区里的墙上时间」→ 时间戳。
+         *
+         * 本地时区直接走 `Date`；其余时区用 Intl 反查该时刻的偏移量（迭代两次覆盖夏令时边界）。
+         * 只在「不带 `at` 的 K」进页面时用到（正常推送 / 种子数据都自带绝对时刻）。
+         */
+        wallTime(year, month, day, hour, minute, second = 0) {
+          if (!this.timezone) return new Date(year, month - 1, day, hour, minute, second).getTime();
+          const guess = Date.UTC(year, month - 1, day, hour, minute, second);
+          const offsetAt = (ts) => {
+            const parts = new Intl.DateTimeFormat('en-US', {
+              timeZone: this.timezone,
+              hour12: false,
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }).formatToParts(new Date(ts));
+            const value = (type) => Number((parts.find((part) => part.type === type) || {}).value || 0);
+            return (
+              Date.UTC(value('year'), value('month') - 1, value('day'), value('hour') % 24, value('minute'), value('second')) -
+              ts
+            );
+          };
+          let ts = guess - offsetAt(guess);
+          ts = guess - offsetAt(ts);
+          return ts;
+        }
+
+        /** 当前时区的显示名（下拉选中的那一项，走页面文案目录）。 */
+        timezoneLabel() {
+          const item = TerminalPage.TIMEZONES.find((one) => one.id === this.timezone);
+          return item ? this.t(item.label) : this.timezone || this.t('tz.local');
+        }
+
+        /**
+         * 切时区（页面模型 / 图表 / 时钟 / 会话日历一起换）。
+         *
+         * 类目 key 是按所选时区拼的（`keyOf`）：只换显示不重拼 key 的话，轴标签写着 UTC、类目却是
+         * 本地时间，读数和准星对不上。这里按每根 K 的绝对时刻 `at` 重拼 key（历史 + 未来空位），
+         * 画线锚点也跟着 key 走，一并清掉；随后把历史重新喂回链路并重置视窗。
+         */
+        setTimezone(value) {
+          const next = TerminalPage.TIMEZONES.some((one) => one.id === value) ? value : '';
+          if (next === this.timezone) return;
+          this.timezone = next;
+          this.timeFormatter = ICETradingChart.createTimeFormatter({ timezone: next || undefined });
+          this.sessionCalendar = ICETradingChart.createSessionCalendar({
+            timezone: next || undefined,
+            open: TerminalPage.SESSION.open,
+            close: TerminalPage.SESSION.close,
+          });
+          for (const row of this.candles) if (row.at !== undefined) row.x = this.keyOf(row.at);
+          for (const slot of this.futureSlots) if (slot.at !== undefined) slot.x = this.keyOf(slot.at);
+          this.rangeKey = '';
+          this.rangeValue = null;
+          this.viewKey = '';
+          this.readoutSig = '';
+          this.paneKey = '';
+          this.drawing.clear();
+          this.setFollow(true);
+          this.syncFeedHistory();
+          this.invalidate(true);
+          this.renderClock();
+          this.setHint(`时区：${this.timezoneLabel()}`);
+        }
+
+        /** 脚注时钟 + 会话状态：时间格式化与会话判定都走库（时区跟着下拉走）。 */
+        renderClock() {
+          const clock = document.getElementById('s-clock');
+          if (!clock) return;
+          const now = Date.now();
+          clock.textContent = this.timeFormatter.full(now);
+          const session = document.getElementById('s-session');
+          if (!session || !this.sessionCalendar) return;
+          const state = this.sessionCalendar.stateAt(now);
+          const key = state.session === 'open' ? 'session.open' : state.session === 'holiday' ? 'session.holiday' : 'session.closed';
+          session.textContent = `${this.t('foot.session')} ${this.t(key)}`;
+          session.style.color = state.open ? 'var(--up)' : 'var(--muted)';
         }
 
         /**
@@ -4128,6 +4274,7 @@
           this.renderToolbar();
           this.syncDrawBar();
           this.renderFeedState();
+          this.renderClock();
         }
 
         /**
@@ -5412,6 +5559,7 @@
             document.getElementById('s-next').textContent = this.displayLabel(this.keyOf(last.at + this.interval.ms));
             this.renderFunding();
             this.renderAccount();
+            this.renderClock();
             this.frames = 0;
             this.fpsAt = now;
           }

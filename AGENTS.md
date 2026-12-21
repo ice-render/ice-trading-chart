@@ -1588,3 +1588,17 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
   带 `--coverage`。新增代码若拉低分支覆盖，优先补测试而不是降门槛。
 - **打包**：`package.json` 有 `exports` map（import → ESM / require → CJS），消费方默认 `mainFields`
   才能命中 ESM 摇树；`browser` 字段仍是 UMD（示例页 / CDN 用）。
+
+## 剩余小项（2026-12-21，0.6.10）
+
+- **`CandleStream`**：`bars()` 是整条流拷贝；只要最后几根用 `recent(n)`（别 `bars().slice(-2)`）。
+  封顶淘汰是头部偏移 `head`（O(1)）+ 批量压实，不要再写回每根 `splice(0, n)`。`load()` 非 replace
+  对有序快照走线性归并，乱序快照才退回 Map+sort（同 x 以后到的为准）；返回值是拷贝，不要把内部数组交出去。
+- **`createSeriesLegend`**：节点按 series id 复用，`refresh()` 只改变化的文本 / 类 / 颜色 / 顺序；
+  不要再 `innerHTML = ''` 整批重建。`hidden` 首次为 false 也要落一次 class（entry 初值 null）。
+- **时间工具**：`Intl.DateTimeFormat` 按 `locale|timezone|时制|是否带秒` 缓存；新增时区 / 制式组合不用
+  手动加缓存键（`resolveFormatter` 现算 key）。非法时区的回退 formatter 按非法 key 缓存，不污染正常时区。
+- **终端示例时区 / 会话日历**：`keyOf()` 走 `createTimeFormatter`（默认本地时区与旧 Date getter 同格式，
+  e2e 默认视窗不变）；`setTimezone()` 必须按 `at` 重拼 `candles` / `futureSlots` 的 `x` 并清画线、
+  失效 `rangeKey` / `viewKey` / `readoutSig` / `paneKey`，再 `syncFeedHistory()` + `invalidate(true)`。
+  脚注固定 30px 高：时区下拉高度限制在 20px（否则改变图表区几何，e2e 会飘）。

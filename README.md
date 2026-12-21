@@ -444,7 +444,7 @@ WS 推送里坏帧不影响同帧其它 topic；REST 轮询里解析失败计入
 | `createCandleParser` / `createDepthParser` / `createPositionParser` | 领域解析器工厂：WS 帧 + REST 响应共用同一套字段映射（`bar`/`level`/`item`）与 `refine` 校验 |
 | `createRecordParser` / `parseRows` / `getPath` / `parseNumber` / `parseTimestamp` / `maybeJson` / `asArray` / `RealtimeParseError` | 解析基础件：声明式字段映射（别名路径、转换、required/default、批量、skip）+ 值工具 |
 | `attachTopicParser(topic, parser)` | 把任意 `{ message, snapshot? }` 解析器挂到自定义 topic |
-| `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补 |
+| `createCandleStream(options?)` | K 线流：同一根反复推 = 就地改，换 x = 接新的，更旧的丢弃；`load(bars, { replace })` 用于历史 / 重连回补（有序快照走线性归并、乱序才退回 Map+sort）；`bars()` 全量拷贝、`recent(n)` 只取最近 n 根；封顶淘汰用头部偏移（不每根 splice 搬数组） |
 | `createDepthStore({ depth? })` | 深度存储：快照 + 增量、`prevSeq` / 连续 seq 对账、**跳号报 `resync`**、每侧按档数封顶 |
 | `createPositionStore()` | 仓位存储：按 `symbol + 方向` upsert，`size <= 0` 视为平掉 |
 | `registerLocale / resolveLocale / getLocale / listLocales / isRtlLocale / applyLocale / messagesForLocale` | i18n locale 注册表（zh / zh-TW / en / ja / ko / es / ar / he；RTL 标记；`applyLocale` 写 `lang/dir`） |
@@ -463,7 +463,7 @@ WS 推送里坏帧不影响同帧其它 topic；REST 轮询里解析失败计入
 | `buildCompareSeries(main, target, spec)` / `indexTo100` | 对比叠加：`absolute / percent / invert`，按类目对齐缺失给 null；主系列归一 100 |
 | `exportChartCSV(source, opts?)` / `exportChartPNG(chart, opts?)` / `serializeDrawingSVG(svg, w, h)` | CSV 导出、PNG 导出（可把画线 SVG 覆盖层栅格化合成，失败退回画布）、画线 SVG 序列化 |
 | `registerChartType` / `getChartType` / `listChartTypes` / `expandTradingSeries` / `heikinAshiData` | 图表类型注册表：`renderAs` 支持 `candlestick / hollow / ohlc / hlc / columns / heikin / line / step / baseline / area / hlc_area / line_markers`；`transformData` 做数据派生、`extraSeries` 追加辅助系列（带标记折线的散点） |
-| `formatMarketTime(value, mode, { timezone, hour12, locale })` / `createTimeFormatter` | 时区感知的时间格式化（date / time / datetime / full；12/24 小时制） |
+| `formatMarketTime(value, mode, { timezone, hour12, locale })` / `createTimeFormatter` | 时区感知的时间格式化（date / time / datetime / full；12/24 小时制）；内部按 `locale|timezone|时制|是否带秒` 缓存 `Intl.DateTimeFormat`（轴刻度 / 准星 / 时钟反复调不重建） |
 | `createSessionCalendar({ timezone, open, close, weekdays, holidays })` | 会话日历：`stateAt(ts)` 给 open / closed / holiday，`isOpen(ts)` 判断交易时段 |
 | 数值轴比例尺 | 内核 `AxisOption`：`type: 'percent'`（相对 `baseValue` 的百分比，真刻度）/ `'indexed'`（基期 100）/ `invert: true`（上下翻转）；交易层 `priceScaleAxis()` 透传，`percentBase()` 取可见首根收盘为基期 |
 | `DARK_TERMINAL_THEME` / `LIGHT_TERMINAL_THEME` / `resolveTerminalTheme()` | 终端主题预设与解析（一套 token 驱动图表 / 盘口 / 页面外壳） |
@@ -581,6 +581,7 @@ npm run build && npx http-server . -p 8102 -c-1
 | 指标参数 | 「指标」面板里可直接改 MACD 12/26/9、RSI 14、MA(7,25)、EMA(12,26)、BOLL(20)；改完副图、图例、抬头立刻跟着走。面板已接入指标控制器：内置 23 个指标（原有 5 个 + 18 个新增）全部可开关，多个副图指标可并存于同一块 pane |
 | 左边缘图标条 | 画线工具（趋势线 / 水平线 / 垂直线 / 区间矩形 + 删除选中 / 清空）竖排在图表左边缘，选中态高亮，Esc 退出；工具条「画线」面板另含库侧 16 个工具（射线 / 延长线 / 水平射线 / 十字线 / 平行通道 / 斐波那契回撤与扩展 / 椭圆 / 箭头 / 文字 / 测量 / 多空仓位） |
 | 十字光标 / 成交量 / 时间轴 | 显示面板里三个开关：磁吸最近的开高低收、均量线 MA5/MA10、跨天的会话分隔线 |
+| 时区 / 会话日历 | 脚注时区下拉（本地 / UTC / 上海 / 纽约）：切换后 K 线类目 key 按绝对时刻重拼，轴标签 / 准星时间 / 时区时钟（`createTimeFormatter`）一起换；旁边一格走 `createSessionCalendar` 显示开市 / 休市 / 节假日（演示时段周一至周五 09:30–15:00，随所选时区） |
 | 图表顶部工具条 | **库组件**（`createChartToolbar`，占带在图表顶部）：常显的收藏周期（一键切换）+ **图标按钮**（时钟 = 周期、蜡烛 = 图表类型、柱状 = 指标、铅笔 = 画线、滑杆 = 显示；带悬停提示与「有内容」状态点）打开五组下拉：**周期**（分组列表 / 星标收藏 / 自定义周期）、**指标**（主图叠加多选 + 副图单选 + 参数）、**画线**（工具 + 删除 / 清空）、**显示**（语言 / 盘面 / 涨跌配色 / 三个开关）。三层定制：`items` / 自定义项 / `render` 整条替换 |
 | 图表右侧盘口 | `createOrderBook` 组件（每侧 10 档、深度条、点价填单） |
 | 数值轴刻度密度 | 价格轴默认就有 8~13 档（一档 17~47px），不再是引擎默认的 5 档 / 57~71px；密度按「轴长 ÷ 一档的最小像素」反推，缩放 / 平移 / 手动量程都会跟着重算，三块 pane 各自按自己的轴长给档数 |

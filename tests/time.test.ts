@@ -32,6 +32,18 @@ describe('时间工具（时区感知的格式化 / 会话日历）', () => {
     expect(f.full(ts)).toBe('2026-12-21 00:30:45');
   });
 
+  it('格式化器缓存：非法时区 / locale 的结果不污染正常时区（同一参数重复调用稳定）', () => {
+    expect(formatMarketTime(ts, 'date', { timezone: 'Bad/Zone' })).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(formatMarketTime(ts, 'date', { timezone: 'Bad/Zone', locale: 'zh-CN' })).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(formatMarketTime(ts, 'datetime', { timezone: 'UTC' })).toBe('2026-12-20 16:30');
+    expect(formatMarketTime(ts, 'datetime', { timezone: 'Asia/Shanghai' })).toBe('2026-12-21 00:30');
+    const f = createTimeFormatter({ timezone: 'America/New_York', hour12: true, locale: 'en-US' });
+    const first = f.time(ts);
+    expect(first).toContain('11:30');
+    expect(f.time(ts)).toBe(first);
+    expect(f.full(ts)).not.toBe(formatMarketTime(ts, 'time', { timezone: 'America/New_York' }));
+  });
+
   it('会话日历：时段边界、周末、节假日', () => {
     const calendar = createSessionCalendar({
       timezone: 'Asia/Shanghai',

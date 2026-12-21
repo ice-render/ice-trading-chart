@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.6.10] - 2026-12-21
+
+### 剩余小项：K 线流热路径、图例 DOM 复用、时区 / 会话日历接入终端示例
+
+- **`CandleStream`（`src/realtime/topics.ts`）**：
+  - 新增 `recent(n)`：只要最后几根时不用 `bars().slice(-2)`（`bars()` 是整条流拷贝，2 万根就是每帧
+    2 万次引用搬运）；terminal 示例改成 `change.data.recent(2)`。
+  - 封顶淘汰由「每根 `splice(0, n)` 搬整个数组」改为**头部偏移 `head`**（O(1)），攒够一批（≥4096
+    或过半）再压实；`bars()` / `recent()` 只拷有效段。
+  - `load()` 非 `replace` 合并：快照已按 x 升序时走**线性归并 O(n+m)**（同 x 以后到的为准），
+    乱序快照退回原来的 Map + sort；`replace` / `load()` 返回值改为拷贝（不再把内部数组交出去）。
+- **`createSeriesLegend`（`src/shell/legend.ts`）DOM 复用**：条目节点按 series id 缓存，`refresh()`
+  不再 `innerHTML = ''` 重建（每条 4 个节点 + 内联样式）；只改真正变了的文本 / 类 / 颜色，
+  顺序变了才 `insertBefore`，series 删除时摘掉对应节点。
+- **时间工具（`src/time.ts`）`Intl.DateTimeFormat` 缓存**：按 `locale|timezone|时制|是否带秒` 缓存
+  formatter（非法时区的回退结果也按该键缓存），轴标签 / 准星 / 会话时钟反复调用不再每次构造。
+- **终端示例接入时区 / 会话日历**：脚注新增时区时钟（`createTimeFormatter`）、会话状态
+  （`createSessionCalendar`，演示时段 09:30–15:00）与时区下拉（本地 / UTC / 上海 / 纽约）；
+  `keyOf()` 改走格式化器，切时区按 `at` 重拼全部类目 key（历史 + 未来空位）并同步链路 / 视窗；
+  `atOfKey()` 增加按时区反算墙上时间的 `wallTime()`。
+- 测试：新增 `recent` / 长窗口偏移淘汰 / 有序归并 / 乱序回退、图例节点复用 / 隐显 / 增删、
+  格式化器缓存、时区切换 e2e（类目 key / 时钟 / 会话 / 切回本地）。
+
 ## [0.6.9] - 2026-12-21
 
 ### 性能：指标控制器缓存 / 单次刷新去重 + 打包 exports + 覆盖率门禁

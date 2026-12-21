@@ -20,8 +20,15 @@ export interface CandleStreamEvent {
 }
 
 export interface CandleStream {
-  /** 当前全部 K 线（升序）。 */
+  /** 当前全部 K 线（升序，**拷贝**：改返回值不影响流）。 */
   bars(): CandleDatum[];
+  /**
+   * 最近 `count` 根（升序，拷贝）。
+   *
+   * 只要「最后两根」时别用 `bars().slice(-2)` —— 那个会先把整个流复制一遍（2 万根就是 2 万次
+   * 引用搬运，每帧一次）；`recent(2)` 只复制要的那几根。
+   */
+  recent(count: number): CandleDatum[];
   last(): CandleDatum | null;
   size(): number;
   /** 应用一条推送：就地改 / 接新的 / 丢弃乱序。 */
@@ -45,7 +52,27 @@ function barKey(bar: CandleDatum): string {
 export function createCandleStream(options: { limit?: number } = {}): CandleStream {
   const limit = Math.max(1, options.limit ?? 20000);
   let bars: CandleDatum[] = [];
+  /**
+   * 头部已淘汰的偏移：超出 `limit` 时只把 `head` 往前挪（O(1)），不每根 `splice(0, n)`
+   * 搬整个数组；攒够一批（或过半）再压实。
+   */
+  let head = 0;
   const listeners = new Set<(event: CandleStreamEvent) => void>();
+
+  const size = () => bars.length - head;
+  const snapshot = () => (head === 0 ? bars.slice() : bars.slice(head));
+  const compact = () => {
+    if (head > 0 && (head >= 4096 || head * 2 >= bars.length)) {
+      bars = bars.slice(head);
+      head = 0;
+    }
+  };
+  const trim = () => {
+    if (size() > limit) {
+      head = bars.length - limit;
+      compact();
+    }
+  };
 
   const emit = (event: CandleStreamEvent) => {
     for (const listener of Array.from(listeners)) {
@@ -60,8 +87,13 @@ export function createCandleStream(options: { limit?: number } = {}): CandleStre
 
   const apply = (bar: CandleDatum, closed = false): CandleStreamEvent => {
     if (!bar || bar.x === undefined || bar.x === null) return emit({ type: 'ignored', bar });
-    const last = bars.length ? bars[bars.length - 1] : null;
+    const last = size() ? bars[bars.length - 1] : null;
     if (!last) {
+      // 清空之后 head 可能还留着旧偏移（`clear()` 已归零，这里兜个底）
+      if (head > 0) {
+        bars = [];
+        head = 0;
+      }
       bars.push(bar);
       return emit({ type: closed ? 'close' : 'update', bar });
     }
@@ -74,30 +106,68 @@ export function createCandleStream(options: { limit?: number } = {}): CandleStre
     // 乱序（类目 key 是稳定的字符串，直接比字符串即可；数值轴场景请自行换成数值比较）
     if (incoming < current) return emit({ type: 'ignored', bar });
     bars.push(bar);
-    if (bars.length > limit) bars.splice(0, bars.length - limit);
+    trim();
     return emit({ type: 'append', bar });
   };
 
   const load = (incoming: CandleDatum[], loadOptions: { replace?: boolean } = {}): CandleDatum[] => {
     const list = Array.isArray(incoming) ? incoming.filter((bar) => bar && bar.x !== undefined && bar.x !== null) : [];
-    if (!list.length) return bars;
+    if (!list.length) return snapshot();
     if (loadOptions.replace) {
       bars = list.slice(-limit);
-      return bars;
+      head = 0;
+      return snapshot();
     }
-    const merged = new Map<string, CandleDatum>();
-    for (const bar of bars) merged.set(barKey(bar), bar);
-    for (const bar of list) merged.set(barKey(bar), bar);
-    bars = Array.from(merged.values()).sort((a, b) => (barKey(a) < barKey(b) ? -1 : barKey(a) > barKey(b) ? 1 : 0));
-    if (bars.length > limit) bars = bars.slice(bars.length - limit);
-    if (list.length) emit({ type: 'load', bar: list[list.length - 1] });
-    return bars;
+    // 快照通常是「一段历史 / 回补」—— 按 x 升序（REST 一般也是升序或整体倒序过一次）。
+    // 两段都有序时走线性归并（O(n+m)），不再整表 Map + 全量 sort（O(n log n) + 两次分配）；
+    // 乱序快照仍退回旧算法，结果完全一致（同 x 以后到的为准）。
+    let sorted = true;
+    for (let i = 1; i < list.length; i++) {
+      if (barKey(list[i]) < barKey(list[i - 1])) {
+        sorted = false;
+        break;
+      }
+    }
+    const base = snapshot();
+    if (sorted) {
+      const merged: CandleDatum[] = [];
+      let i = 0;
+      let j = 0;
+      while (i < base.length && j < list.length) {
+        const a = barKey(base[i]);
+        const b = barKey(list[j]);
+        if (a < b) merged.push(base[i++]);
+        else if (a > b) merged.push(list[j++]);
+        else {
+          merged.push(list[j++]);
+          i++;
+        }
+      }
+      while (i < base.length) merged.push(base[i++]);
+      while (j < list.length) merged.push(list[j++]);
+      bars = merged.length > limit ? merged.slice(merged.length - limit) : merged;
+      head = 0;
+    } else {
+      const map = new Map<string, CandleDatum>();
+      for (const bar of base) map.set(barKey(bar), bar);
+      for (const bar of list) map.set(barKey(bar), bar);
+      const merged = Array.from(map.values()).sort((a, b) => (barKey(a) < barKey(b) ? -1 : barKey(a) > barKey(b) ? 1 : 0));
+      bars = merged.length > limit ? merged.slice(merged.length - limit) : merged;
+      head = 0;
+    }
+    emit({ type: 'load', bar: list[list.length - 1] });
+    return snapshot();
   };
 
   return {
-    bars: () => bars.slice(),
-    last: () => (bars.length ? bars[bars.length - 1] : null),
-    size: () => bars.length,
+    bars: snapshot,
+    recent: (count) => {
+      const n = Math.max(0, Math.floor(Number(count) || 0));
+      if (!n || !size()) return [];
+      return bars.slice(Math.max(head, bars.length - n));
+    },
+    last: () => (size() ? bars[bars.length - 1] : null),
+    size,
     apply,
     load,
     on: (listener) => {
@@ -106,6 +176,7 @@ export function createCandleStream(options: { limit?: number } = {}): CandleStre
     },
     clear: () => {
       bars = [];
+      head = 0;
     },
   };
 }

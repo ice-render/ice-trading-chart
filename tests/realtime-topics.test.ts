@@ -54,6 +54,63 @@ describe('CandleStream（K 线流）', () => {
     stream.load([bar('11:00', 5, 5, 5, 5)], { replace: true });
     expect(stream.bars().map((item) => item.x)).toEqual(['11:00']);
   });
+
+  it('recent(n)：只取最近 n 根（升序拷贝），n 越界 / 流为空返回空数组', () => {
+    const stream = createCandleStream({ limit: 5 });
+    for (let i = 0; i < 8; i++) stream.apply(bar(`10:0${i}`, i, i, i, i));
+    expect(stream.size()).toBe(5);
+    expect(stream.recent(2).map((item) => item.x)).toEqual(['10:06', '10:07']);
+    expect(stream.recent(99).map((item) => item.x)).toEqual(['10:03', '10:04', '10:05', '10:06', '10:07']);
+    expect(stream.recent(0)).toEqual([]);
+    expect(stream.recent(-3)).toEqual([]);
+    expect(createCandleStream().recent(2)).toEqual([]);
+    // 拷贝语义：改返回值不影响流
+    const copy = stream.recent(2);
+    copy.push(bar('10:99', 9, 9, 9, 9));
+    expect(stream.size()).toBe(5);
+    expect(stream.bars().map((item) => item.x)).toEqual(['10:03', '10:04', '10:05', '10:06', '10:07']);
+  });
+
+  it('长窗口追加：头部偏移淘汰不丢根 / 不乱序（跨过压实阈值）', () => {
+    const stream = createCandleStream({ limit: 3 });
+    const keys: string[] = [];
+    for (let i = 0; i < 5000; i++) {
+      const key = String(10000 + i);
+      keys.push(key);
+      stream.apply(bar(key, i, i, i, i));
+    }
+    expect(stream.size()).toBe(3);
+    expect(stream.bars().map((item) => item.x)).toEqual(keys.slice(-3));
+    expect(stream.last()!.x).toBe('14999');
+    expect(stream.recent(2).map((item) => item.x)).toEqual(['14998', '14999']);
+    // 同 x 就地改仍然落在正确位置
+    const updated = stream.apply(bar('14999', 1, 2, 0, 3));
+    expect(updated.type).toBe('update');
+    expect(stream.bars()[2].c).toBe(2);
+  });
+
+  it('load() 合并有序快照：新历史 / 重叠覆盖 / 尾部追加，结果仍按 x 升序封顶', () => {
+    const stream = createCandleStream({ limit: 4 });
+    stream.load([bar('10:02', 1, 1, 1, 1), bar('10:03', 2, 2, 2, 2)]);
+    stream.load([bar('10:00', 0, 0, 0, 0), bar('10:01', 5, 5, 5, 5), bar('10:02', 9, 9, 9, 9)]);
+    expect(stream.bars().map((item) => item.x)).toEqual(['10:00', '10:01', '10:02', '10:03']);
+    expect(stream.bars().map((item) => item.o)).toEqual([0, 5, 9, 2]);
+    stream.load([bar('10:05', 7, 7, 7, 7), bar('10:06', 8, 8, 8, 8)]);
+    expect(stream.bars().map((item) => item.x)).toEqual(['10:02', '10:03', '10:05', '10:06']);
+    // 返回值是拷贝：改它不影响流
+    const out = stream.load([bar('10:07', 1, 1, 1, 1)]);
+    expect(out.map((item) => item.x)).toEqual(['10:03', '10:05', '10:06', '10:07']);
+    out.length = 0;
+    expect(stream.size()).toBe(4);
+  });
+
+  it('load() 乱序快照仍走后一条覆盖前一条的合并（与旧算法结果一致）', () => {
+    const stream = createCandleStream();
+    stream.apply(bar('10:02', 1, 1, 1, 1));
+    stream.load([bar('10:04', 4, 4, 4, 4), bar('10:00', 0, 0, 0, 0), bar('10:02', 2, 2, 2, 2), bar('10:04', 6, 6, 6, 6)]);
+    expect(stream.bars().map((item) => item.x)).toEqual(['10:00', '10:02', '10:04']);
+    expect(stream.bars().map((item) => item.o)).toEqual([0, 2, 6]);
+  });
 });
 
 describe('DepthStore（深度：快照 + 增量 + 序列号对账）', () => {

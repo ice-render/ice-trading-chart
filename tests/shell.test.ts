@@ -464,4 +464,73 @@ describe('createSeriesLegend', () => {
     chart.destroy();
     canvas.remove();
   });
+
+  it('图例节点按 series id 复用：数值 / 颜色原地更新、隐显态与增删跟着 option 走', async () => {
+    const { canvas, chart } = mountChart();
+    await chart.render();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const legend = createSeriesLegend({
+      chart: () => chart,
+      container,
+      precision: 2,
+      index: () => 4,
+      xValue: () => 'D5',
+    });
+    const opt = chart.getOption() as any;
+    opt.series.push({ id: 'ma5', type: 'line', name: 'MA(5)', color: '#f5a524', data: CANDLES.map((r) => ({ x: r.x, y: r.c })) });
+    opt.series.push({ id: 'ma10', type: 'line', name: 'MA(10)', color: '#3b82f6', data: CANDLES.map((r) => ({ x: r.x, y: r.o })) });
+    chart.setOption(opt);
+    await chart.render();
+    legend.refresh();
+    const nodes = Array.from(container.querySelectorAll('.ice-shell-legend-item')) as HTMLElement[];
+    expect(nodes).toHaveLength(2);
+    const [ma5Node, ma10Node] = nodes;
+    const valNode = ma5Node.querySelector('.ice-shell-legend-value')!;
+    const swatchNode = ma5Node.querySelector('.ice-shell-legend-swatch') as HTMLElement;
+    expect(valNode.textContent).toBe(formatPrice(128, 2));
+
+    // 数值 / 颜色变了：刷新后还是同一个节点（旧实现每次 innerHTML='' 重建）
+    const opt2 = chart.getOption() as any;
+    const ma5 = opt2.series.find((series: any) => series.id === 'ma5');
+    ma5.color = 'red';
+    ma5.data = CANDLES.map((r) => ({ x: r.x, y: r.o }));
+    chart.setOption(opt2);
+    await chart.render();
+    legend.refresh();
+    expect(container.querySelectorAll('.ice-shell-legend-item')[0]).toBe(ma5Node);
+    expect(container.querySelectorAll('.ice-shell-legend-item')[1]).toBe(ma10Node);
+    expect(valNode.textContent).toBe(formatPrice(118, 2));
+    expect(swatchNode.style.background).toMatch(/red|255,\s*0,\s*0/i);
+
+    // 隐藏态：点击切换后同一节点加 off 类与透明度
+    (ma5Node as HTMLElement).click();
+    expect(ma5Node.className).toContain('off');
+    expect(ma5Node.style.opacity).toBe('0.35');
+    (ma5Node as HTMLElement).click();
+    expect(ma5Node.className).not.toContain('off');
+    expect(ma5Node.style.opacity).toBe('');
+
+    // 删一条：另一条节点保留、顺序重排也不重建
+    const opt3 = chart.getOption() as any;
+    opt3.series = opt3.series.filter((series: any) => series.id !== 'ma5');
+    chart.setOption(opt3);
+    await chart.render();
+    legend.refresh();
+    expect(container.children).toHaveLength(1);
+    expect(container.children[0]).toBe(ma10Node);
+
+    // 全删：容器清空（下次出现时是新节点，不会留着旧条目）
+    const opt4 = chart.getOption() as any;
+    opt4.series = opt4.series.filter((series: any) => series.id === 'k');
+    chart.setOption(opt4);
+    await chart.render();
+    legend.refresh();
+    expect(container.children).toHaveLength(0);
+
+    legend.destroy();
+    container.remove();
+    chart.destroy();
+    canvas.remove();
+  });
 });

@@ -33,9 +33,56 @@ export interface SeriesLegendHandle {
   destroy(): void;
 }
 
+/** 一条图例的复用节点（结构建一次，之后只改内容 / 类 / 顺序）。 */
+interface LegendEntry {
+  item: HTMLElement;
+  swatch: HTMLElement;
+  name: HTMLElement;
+  val: HTMLElement;
+  color: string;
+  label: string;
+  text: string;
+  hidden: boolean | null;
+}
+
 export function createSeriesLegend(options: SeriesLegendOptions): SeriesLegendHandle {
   const { container } = options;
   const skip = options.skip === undefined ? 1 : options.skip;
+  /**
+   * 条目节点按 series id 复用：数值每一帧都在变，但**节点不用每帧重建**。
+   *
+   * 旧实现每次 `refresh()` 都 `innerHTML = ''` 再 `createElement` × 4 / 条 —— 指标叠加三两条就是
+   * 十几个节点 + 内联样式整批重写，而图例是在每帧读数刷新里被调用的。现在只改真正变了的
+   * 文本 / 类 / 颜色，节点顺序变了才 `insertBefore`。
+   */
+  const entries = new Map<string, LegendEntry>();
+  const itemBase =
+    options.itemClassName && options.itemClassName !== 'ice-shell-legend-item'
+      ? `ice-shell-legend-item ${options.itemClassName}`
+      : 'ice-shell-legend-item';
+  const swatchBase = options.swatchClassName ? `ice-shell-legend-swatch ${options.swatchClassName}` : 'ice-shell-legend-swatch';
+  const nameBase = options.nameClassName ? `ice-shell-legend-name ${options.nameClassName}` : 'ice-shell-legend-name';
+  const valueBase = options.valueClassName ? `ice-shell-legend-value ${options.valueClassName}` : 'ice-shell-legend-value';
+  const createEntry = (id: string): LegendEntry => {
+    const item = document.createElement('span');
+    item.style.display = 'inline-flex';
+    item.style.alignItems = 'center';
+    item.style.gap = '4px';
+    item.style.cursor = 'pointer';
+    item.setAttribute('data-series', id);
+    const swatch = document.createElement('i');
+    swatch.className = swatchBase;
+    swatch.style.width = '8px';
+    swatch.style.height = '2px';
+    swatch.style.borderRadius = '1px';
+    swatch.style.display = 'inline-block';
+    const name = document.createElement('span');
+    name.className = nameBase;
+    const val = document.createElement('span');
+    val.className = valueBase;
+    item.append(swatch, name, val);
+    return { item, swatch, name, val, color: '', label: '', text: '', hidden: null };
+  };
 
   const onClick = (event: Event) => {
     const target = event.target as HTMLElement | null;
@@ -55,7 +102,10 @@ export function createSeriesLegend(options: SeriesLegendOptions): SeriesLegendHa
     const all = ((chart && (chart as any).option && (chart as any).option.series) || []) as Array<Record<string, any>>;
     const lines = all.slice(skip);
     if (!chart || !lines.length) {
-      if (container.innerHTML) container.innerHTML = '';
+      if (entries.size || container.firstChild) {
+        container.textContent = '';
+        entries.clear();
+      }
       return;
     }
     const index = options.index ? options.index() : null;
@@ -73,39 +123,50 @@ export function createSeriesLegend(options: SeriesLegendOptions): SeriesLegendHa
       return null;
     };
     const norm = ((chart as any).norm && (chart as any).norm.series) || [];
-    container.innerHTML = '';
-    for (const series of lines) {
+    const used = new Set<string>();
+    for (let index = 0; index < lines.length; index++) {
+      const series = lines[index];
+      const id = series.id === undefined || series.id === null ? '' : String(series.id);
+      used.add(id);
+      let entry = entries.get(id);
+      if (!entry) {
+        entry = createEntry(id);
+        entries.set(id, entry);
+      }
       const hidden = norm.some((item: any) => item.id === series.id && item.hidden);
+      if (entry.hidden !== hidden) {
+        entry.hidden = hidden;
+        entry.item.className = `${itemBase}${hidden ? ' off' : ''}`;
+        entry.item.style.opacity = hidden ? '0.35' : '';
+      }
+      const color = String(series.color || '#94a3b8');
+      if (entry.color !== color) {
+        entry.color = color;
+        entry.swatch.style.background = color;
+      }
+      const label = String(series.name || series.id || '');
+      if (entry.label !== label) {
+        entry.label = label;
+        entry.name.textContent = label;
+      }
       const value = valueAt(series);
-      const item = document.createElement('span');
-      const itemBase = options.itemClassName && options.itemClassName !== 'ice-shell-legend-item' ? `ice-shell-legend-item ${options.itemClassName}` : 'ice-shell-legend-item';
-      item.className = `${itemBase}${hidden ? ' off' : ''}`;
-      item.setAttribute('data-series', String(series.id));
-      item.style.display = 'inline-flex';
-      item.style.alignItems = 'center';
-      item.style.gap = '4px';
-      item.style.cursor = 'pointer';
-      if (hidden) item.style.opacity = '0.35';
-      const swatch = document.createElement('i');
-      swatch.className = options.swatchClassName ? `ice-shell-legend-swatch ${options.swatchClassName}` : 'ice-shell-legend-swatch';
-      swatch.style.width = '8px';
-      swatch.style.height = '2px';
-      swatch.style.borderRadius = '1px';
-      swatch.style.display = 'inline-block';
-      swatch.style.background = String(series.color || '#94a3b8');
-      const name = document.createElement('span');
-      name.className = options.nameClassName ? `ice-shell-legend-name ${options.nameClassName}` : 'ice-shell-legend-name';
-      name.textContent = String(series.name || series.id || '');
-      const val = document.createElement('span');
-      val.className = options.valueClassName ? `ice-shell-legend-value ${options.valueClassName}` : 'ice-shell-legend-value';
-      val.textContent =
+      const text =
         value === null
           ? '-'
           : options.format
             ? options.format(value, series)
             : formatPrice(value, options.precision);
-      item.append(swatch, name, val);
-      container.appendChild(item);
+      if (entry.text !== text) {
+        entry.text = text;
+        entry.val.textContent = text;
+      }
+      const slot = container.children[index];
+      if (slot !== entry.item) container.insertBefore(entry.item, slot || null);
+    }
+    for (const [id, entry] of entries) {
+      if (used.has(id)) continue;
+      if (entry.item.parentNode === container) container.removeChild(entry.item);
+      entries.delete(id);
     }
   };
 
