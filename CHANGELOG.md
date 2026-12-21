@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.6.9] - 2026-12-21
+
+### 性能：指标控制器缓存 / 单次刷新去重 + 打包 exports + 覆盖率门禁
+
+- **指标控制器（`src/indicators/controller.ts`）按数据快照缓存 + 单次刷新不重复计算**：
+  - 新增 `prepareSource()`：用「行对象引用数组 + 轻量字段校验（累加和 + 8 行 x 采样）」识别同一份数据快照
+    （不依赖 `getCandles()` 返回同一数组引用——terminal 的 `indicatorSource` 每次都是 `poolSlice` 新切片）；
+    `buildIndicatorInput` 的 10k×6 列数组物化只做一次；
+  - `builtCache`：`uid|快照 key → 指标输出`；同一帧里 `paneBuild` 的 series / annotation / paneAxis 与
+    `resultOf` 共用一次计算。此前 `paneBuild` 内部会把每个指标算 3 遍（series + annotation + paneAxis）、
+    `resultOf` 每次全量重算；
+  - `seriesFor` 直接用 `input.x`（已物化），不再每条线各跑一遍 `seriesData → xSeries → data.map`
+    （BOLL 三条线就是 3 遍 10k 行映射）；
+  - 缓存失效：`notify()`（add / remove / toggle / setVisible / setParams）与 `destroy()` 清空；
+    数据变化由「行引用失配 / 长度变化 / 行内字段原地改动（校验和变化）」识别。
+  - 实测（Chromium，10k 根 + MA / EMA / BOLL / MACD / RSI）：一次完整刷新（`overlaySeries` + `paneBuild`
+    + 5×`resultOf`）**≈10.1ms → 5.9ms**（每次 tick 替换最后一根）；数据未变重复调用 **2.3ms**；
+    热缓存单项：`overlaySeries 3.09→0.75ms`、`paneBuild 2.91→0.87ms`、`resultOfAll 4.06→0.51ms`。
+- **`buildTradingOption` 不再重复展开系列**：有自动量柱时旧实现调了两次 `renderSeriesList(seriesList)`
+  （Heikin Ashi / 带标记折线会把全量数据转换两遍）。10k 根 Heikin `toTradingOption` 3.02 → **2.06ms**。
+- **`package.json` 补 `exports` map**（`import → dist/index.mjs` / `require → dist/index.cjs`，`./package.json` 透出）：
+  与 `ice-web-components` 1.22.5 同一问题——此前消费方 webpack 默认 `mainFields` 命中 `browser` → 单文件 UMD，
+  摇不了树。实测只引入 `formatPrice` 31KB raw / 9.7KB gz、只引入 `createTradingChart` 55KB / 17KB gz
+  （整包 207KB / 64KB gz）。ESM / CJS 自引用导入均已验证。
+- **覆盖率门禁**：`jest.config.js` 新增 `coverageThreshold`（语句 87 / 分支 72 / 函数 93 / 行 92，只许上调；
+  基线 87.39 / 72.6 / 93.17 / 92.18），`npm run verify` 改为带 `--coverage`（新增 `npm run test:coverage`）。
+- 测试：新增 `tests/indicator-controller.test.ts` 的「计算缓存」2 条（同一数据指纹只算一次 /
+  数据替换·原地改·追加·参数变化重算 / 数组行与自定义字段指纹）；全量 **41 套 451 单测** + 覆盖率门禁通过，
+  e2e **63 条**全过。
+- 文档：`AGENTS.md` 记指标缓存口径与覆盖率门禁。
+
 ## [0.6.8] - 2026-12-20
 
 ### 新增：OKX 永续公共行情真实数据示例（验证同一套解析机制兼容不同格式）

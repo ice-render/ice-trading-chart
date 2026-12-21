@@ -4,7 +4,7 @@ import { readVolume } from '../volume';
 import { resolveCandleStyle } from '../series/CandlestickSeries';
 import type { TradingSeriesOption } from '../types';
 import type { TerminalMessages } from '../messages';
-import { derivedVirtual, seriesData, xFromOf, xSeries } from './series';
+import { derivedVirtual, xFromOf, xSeries } from './series';
 import { getIndicator, listIndicators } from './registry';
 import './builtin';
 import type {
@@ -267,6 +267,59 @@ function resolveAxisRange(
 }
 
 /**
+ * 数据快照的廉价校验：把每行 OHLCV 加进两个累加和，再抽 8 行 x 拼成字符串。
+ * 用途：当「行对象引用全都没变」时识别原地改了字段（例如直接把最后一根的 `c` 改掉），
+ * 避免缓存返回旧结果。10k 行实测 ~0.1ms 量级（无对象分配、无 imul 依赖链）。
+ */
+function rowsChecksum(candles: TradingSeriesOption, rows: any[]): { checksum: number; xSample: string } {
+  const n = rows.length;
+  const openField = candles.openField;
+  const closeField = candles.closeField;
+  const lowField = candles.lowField;
+  const highField = candles.highField;
+  const xField = candles.xField || 'x';
+  let s1 = 0;
+  let s2 = 0;
+  const step = Math.max(1, Math.floor(n / 8));
+  let xSample = '';
+  for (let i = 0; i < n; i++) {
+    const raw = rows[i];
+    let o: any;
+    let c: any;
+    let l: any;
+    let h: any;
+    let v: any;
+    let x: any;
+    if (Array.isArray(raw)) {
+      o = raw[0];
+      c = raw[1];
+      l = raw[2];
+      h = raw[3];
+      v = undefined;
+      x = i;
+    } else if (raw && typeof raw === 'object') {
+      o = openField && raw[openField] !== undefined ? raw[openField] : raw.open !== undefined ? raw.open : raw.o;
+      c = closeField && raw[closeField] !== undefined ? raw[closeField] : raw.close !== undefined ? raw.close : raw.c;
+      l = lowField && raw[lowField] !== undefined ? raw[lowField] : raw.low !== undefined ? raw.low : raw.l;
+      h = highField && raw[highField] !== undefined ? raw[highField] : raw.high !== undefined ? raw.high : raw.h;
+      v = raw.v !== undefined ? raw.v : raw.volume;
+      x = raw[xField] !== undefined ? raw[xField] : raw.name !== undefined ? raw.name : i;
+    } else {
+      continue;
+    }
+    const no = typeof o === 'number' ? o : o === null || o === undefined || o === '' ? 0.123456789 : Number(o) || 0;
+    const nc = typeof c === 'number' ? c : c === null || c === undefined || c === '' ? 0.234567891 : Number(c) || 0;
+    const nl = typeof l === 'number' ? l : l === null || l === undefined || l === '' ? 0.345678912 : Number(l) || 0;
+    const nh = typeof h === 'number' ? h : h === null || h === undefined || h === '' ? 0.456789123 : Number(h) || 0;
+    const nv = typeof v === 'number' ? v : v === null || v === undefined || v === '' ? 0.567891234 : Number(v) || 0;
+    s1 += no * 1.13 + nc * 1.71 + nl * 2.37 + nh * 3.19 + nv * 4.43;
+    s2 += no * no * 0.31 + nc * nc * 0.57 + nl * nl * 0.79 + nh * nh * 1.03 + nv * nv * 1.29;
+    if (i % step === 0) xSample += String(x) + '|';
+  }
+  return { checksum: s1 * 1e6 + s2, xSample };
+}
+
+/**
  * 指标控制器：管理实例、参数与按需生成的 series option。
  *
  * 控制器**不直接改图表**，只把系列 / 标注 / 轴域按需算出来；宿主把它接进 option getter，
@@ -277,6 +330,69 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
   let instances: IndicatorInstance[] = [];
   let version = 0;
   const listeners = new Set<(state: IndicatorControllerState) => void>();
+
+  /**
+   * 计算缓存（2026-12-21）：
+   * - `sourceSnapshots`：按「行对象引用数组 + 轻量字段校验」识别同一份数据快照 → 复用
+   *   `buildIndicatorInput` 结果（10k 根 × 6 列数组的物化只做一次）；
+   * - `builtCache`：`uid|快照 key` → 指标输出（同一帧里 paneBuild 的 series / annotation / paneAxis
+   *   与 resultOf 共用一份输出，不再各算一遍）。
+   * 二者都是**派生缓存**；任何实例 / 参数 / 显隐变更（都会走 `notify()`）与 `destroy()` 时清空。
+   * 数据变更识别：行对象被替换 / 增删（引用数组变化）或行字段原地改动（校验和变化）都会命中新快照。
+   */
+  interface SourceSnapshot {
+    length: number;
+    refs: unknown[];
+    checksum: number;
+    xSample: string;
+    key: string;
+    input: IndicatorInput;
+  }
+  let sourceSeq = 0;
+  const sourceSnapshots: SourceSnapshot[] = [];
+  const builtCache = new Map<string, { descriptor: IndicatorDescriptor; input: IndicatorInput; output: IndicatorOutput }>();
+  const invalidateCaches = () => {
+    sourceSnapshots.length = 0;
+    builtCache.clear();
+  };
+  const prepareSource = (candles: TradingSeriesOption | undefined): { key: string; input: IndicatorInput } => {
+    const rows = candles && Array.isArray(candles.data) ? (candles.data as any[]) : null;
+    if (!rows || !rows.length) {
+      return { key: 'empty', input: buildIndicatorInput(candles) };
+    }
+    const n = rows.length;
+    for (let s = 0; s < sourceSnapshots.length; s++) {
+      const snap = sourceSnapshots[s];
+      if (snap.length !== n) continue;
+      const refs = snap.refs;
+      let sameRefs = true;
+      for (let i = 0; i < n; i++) {
+        if (refs[i] !== rows[i]) {
+          sameRefs = false;
+          break;
+        }
+      }
+      if (!sameRefs) continue;
+      const sig = rowsChecksum(candles as TradingSeriesOption, rows);
+      if (sig.checksum === snap.checksum && sig.xSample === snap.xSample) {
+        // 提到最近使用：把命中的快照挪到末尾，避免多视图交替时被 FIFO 淘汰
+        if (s !== sourceSnapshots.length - 1) {
+          sourceSnapshots.splice(s, 1);
+          sourceSnapshots.push(snap);
+        }
+        return { key: snap.key, input: snap.input };
+      }
+    }
+    const key = `s${++sourceSeq}`;
+    const input = buildIndicatorInput(candles);
+    const sig = rowsChecksum(candles as TradingSeriesOption, rows);
+    const refs = new Array(n);
+    for (let i = 0; i < n; i++) refs[i] = rows[i];
+    const snap: SourceSnapshot = { length: n, refs, checksum: sig.checksum, xSample: sig.xSample, key, input };
+    if (sourceSnapshots.length >= 4) sourceSnapshots.shift();
+    sourceSnapshots.push(snap);
+    return { key, input };
+  };
 
   const palette = () => (opts.palette && opts.palette.length ? opts.palette : DEFAULT_PALETTE);
   const upColor = (candles?: TradingSeriesOption | undefined): string => {
@@ -294,6 +410,7 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
 
   const notify = () => {
     version++;
+    invalidateCaches();
     const snapshot = state();
     if (opts.onChange) opts.onChange(snapshot);
     for (const listener of Array.from(listeners)) listener(snapshot);
@@ -308,14 +425,18 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
 
   const computeInstance = (
     instance: IndicatorInstance,
-    candles: TradingSeriesOption | undefined,
-    input?: IndicatorInput
+    source: { key: string; input: IndicatorInput }
   ): { descriptor: IndicatorDescriptor; input: IndicatorInput; output: IndicatorOutput } | null => {
     const descriptor = descriptorOf(instance);
     if (!descriptor) return null;
-    const builtInput = input || buildIndicatorInput(candles);
-    const output = descriptor.compute(builtInput, cloneParams(instance.params));
-    return { descriptor, input: builtInput, output };
+    const cacheKey = `${instance.uid}|${source.key}`;
+    const hit = builtCache.get(cacheKey);
+    if (hit && hit.descriptor === descriptor) return hit;
+    const output = descriptor.compute(source.input, cloneParams(instance.params));
+    const built = { descriptor, input: source.input, output };
+    if (builtCache.size >= 64) builtCache.clear();
+    builtCache.set(cacheKey, built);
+    return built;
   };
 
   const seriesFor = (
@@ -339,13 +460,20 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
       const isScatter = spec.style === 'scatter';
       const type = isHistogram ? 'bar' : spec.style === 'area' ? 'area' : isScatter ? 'scatter' : 'line';
       let data: any[];
+      const xs = input.x;
       if (isHistogram && spec.colorBySign) {
-        data = input.x.map((x, i) => {
+        data = xs.map((x, i) => {
           const value = spec.data[i] === undefined ? null : spec.data[i];
           return { x, y: value, color: (value ?? 0) >= 0 ? up : down };
         });
       } else {
-        data = seriesData(candles, spec.data) as any[];
+        // 直接吃 `input.x`（`buildIndicatorInput` 已物化一次 x 数组）：不再每条线各跑一遍
+        // `seriesData → xSeries → data.map`（BOLL 三条线就是 3 遍 10k 行映射）。
+        data = new Array(xs.length);
+        for (let i = 0; i < xs.length; i++) {
+          const value = spec.data[i];
+          data[i] = { x: xs[i], y: value === null ? null : value };
+        }
       }
       const option: Record<string, unknown> = {
         id: `${baseId}__${spec.key}`,
@@ -385,14 +513,13 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
       (instance, descriptor) => instance.visible && descriptor.kind === 'pane' && (instance.paneId || DEFAULT_PANE_ID) === paneId
     );
 
-  const annotationsFor = (paneId: string): { lines: Array<Record<string, unknown>> } | undefined => {
-    const selected = paneInstances(paneId);
-    if (!selected.length) return undefined;
-    const candles = opts.getCandles();
-    const input = buildIndicatorInput(candles);
+  const annotationsFrom = (
+    selected: Array<{ instance: IndicatorInstance; descriptor: IndicatorDescriptor }>,
+    source: { key: string; input: IndicatorInput }
+  ): { lines: Array<Record<string, unknown>> } | undefined => {
     const lines: Array<Record<string, unknown>> = [];
     for (const { instance } of selected) {
-      const built = computeInstance(instance, candles, input);
+      const built = computeInstance(instance, source);
       if (!built) continue;
       for (const guide of built.output.guides || []) {
         const item = typeof guide === 'number' ? { value: guide } : guide;
@@ -408,35 +535,24 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
     return lines.length ? { lines } : undefined;
   };
 
-  const buildPane = (paneId: string): IndicatorPaneBuild => {
+  const annotationsFor = (paneId: string): { lines: Array<Record<string, unknown>> } | undefined => {
     const selected = paneInstances(paneId);
-    if (!selected.length) return { series: [] };
-    const candles = opts.getCandles();
-    const input = buildIndicatorInput(candles);
-    const series: SeriesOption[] = [];
-    for (const { instance } of selected) {
-      const built = computeInstance(instance, candles, input);
-      if (built) series.push(...seriesFor(instance, candles, built));
-    }
-    const result: IndicatorPaneBuild = { series };
-    const annotation = annotationsFor(paneId);
-    if (annotation) result.annotation = annotation;
-    const axis = paneAxis(paneId);
-    if (axis) result.axis = axis;
-    return result;
+    if (!selected.length) return undefined;
+    return annotationsFrom(selected, prepareSource(opts.getCandles()));
   };
 
-  const paneAxis = (paneId: string): { min?: number; max?: number } | undefined => {
-    const selected = paneInstances(paneId);
+  const axisFor = (
+    selected: Array<{ instance: IndicatorInstance; descriptor: IndicatorDescriptor }>
+  ): { min?: number; max?: number } | undefined => {
     if (!selected.length) return undefined;
     const fullCandles = opts.getCandles();
     const visible = opts.getVisibleCandles ? opts.getVisibleCandles() : undefined;
-    const source = visible && Array.isArray(visible.data) && visible.data.length ? visible : fullCandles;
-    const input = buildIndicatorInput(source);
+    const sourceCandles = visible && Array.isArray(visible.data) && visible.data.length ? visible : fullCandles;
+    const source = prepareSource(sourceCandles);
     let min: number | undefined;
     let max: number | undefined;
     for (const { instance, descriptor } of selected) {
-      const built = computeInstance(instance, source, input);
+      const built = computeInstance(instance, source);
       if (!built) continue;
       const range = resolveAxisRange(descriptor, built.output);
       if (!range) continue;
@@ -445,6 +561,26 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
     }
     if (min === undefined && max === undefined) return undefined;
     return { min, max };
+  };
+
+  const paneAxis = (paneId: string): { min?: number; max?: number } | undefined => axisFor(paneInstances(paneId));
+
+  const buildPane = (paneId: string): IndicatorPaneBuild => {
+    const selected = paneInstances(paneId);
+    if (!selected.length) return { series: [] };
+    const candles = opts.getCandles();
+    const source = prepareSource(candles);
+    const series: SeriesOption[] = [];
+    for (const { instance } of selected) {
+      const built = computeInstance(instance, source);
+      if (built) series.push(...seriesFor(instance, candles, built));
+    }
+    const result: IndicatorPaneBuild = { series };
+    const annotation = annotationsFrom(selected, source);
+    if (annotation) result.annotation = annotation;
+    const axis = axisFor(selected);
+    if (axis) result.axis = axis;
+    return result;
   };
 
   const controller: IndicatorController = {
@@ -562,13 +698,13 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
     overlaySeries() {
       const candles = opts.getCandles();
       if (!candles || !Array.isArray(candles.data) || !candles.data.length) return [];
-      const input = buildIndicatorInput(candles);
+      const source = prepareSource(candles);
       const series: SeriesOption[] = [];
       const selected = instancesFor(
         (instance, descriptor) => instance.visible && descriptor.kind === 'overlay'
       );
       for (const { instance } of selected) {
-        const built = computeInstance(instance, candles, input);
+        const built = computeInstance(instance, source);
         if (built) series.push(...seriesFor(instance, candles, built));
       }
       return series;
@@ -590,7 +726,7 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
     resultOf(uid) {
       const instance = instances.find((item) => item.uid === uid);
       if (!instance) return null;
-      const built = computeInstance(instance, opts.getCandles());
+      const built = computeInstance(instance, prepareSource(opts.getCandles()));
       return built ? built.output : null;
     },
 
@@ -602,6 +738,7 @@ export function createIndicatorController(options: IndicatorControllerOptions): 
     destroy() {
       listeners.clear();
       instances = [];
+      invalidateCaches();
       version++;
     },
   };

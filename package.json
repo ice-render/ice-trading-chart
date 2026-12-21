@@ -1,6 +1,6 @@
 {
   "name": "ice-trading-chart",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "license": "MIT",
   "author": "大漠穷秋",
   "description": "基于 ice-chart 的金融交易图表库：K 线、影线命中、OHLC 提示框、价格轴量程。",
@@ -27,6 +27,19 @@
   "types": "dist/types/index.d.ts",
   "browser": "dist/index.umd.js",
   "unpkg": "dist/index.umd.js",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/types/index.d.ts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/types/index.d.ts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
   "sideEffects": false,
   "files": [
     "dist",
@@ -40,8 +53,9 @@
     "clean": "rimraf dist",
     "dev": "rollup -c -w --environment NODE_ENV:development",
     "test": "jest --runInBand",
+    "test:coverage": "jest --runInBand --coverage",
     "types:check": "tsc --noEmit",
-    "verify": "npm run types:check && npm run build && npm test -- --runInBand",
+    "verify": "npm run types:check && npm run build && npm test -- --runInBand --coverage",
     "prepublishOnly": "npm run verify",
     "test:e2e": "npm run build && playwright test",
     "verify:full": "npm run verify && npm run test:e2e"

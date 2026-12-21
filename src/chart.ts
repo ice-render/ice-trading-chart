@@ -130,7 +130,10 @@ function buildTradingOption(
     return { ...series, yField: series.yField || closeField };
   }) as TradingSeriesOption[];
 
-  const next: ChartOption = { ...option, series: renderSeriesList(seriesList) };
+  // 只展开一次：有自动量柱时旧实现在下面把 renderSeriesList(seriesList) 又跑了一遍
+  //（Heikin Ashi / 带标记折线的 transformData/extraSeries 会对全量数据再转换一次）。
+  const renderedSeries = renderSeriesList(seriesList);
+  const next: ChartOption = { ...option, series: renderedSeries as SeriesOption[] };
   delete (next as unknown as Record<string, unknown>).volume;
 
   if (!next.xAxis) {
@@ -158,7 +161,7 @@ function buildTradingOption(
     }
   }
   if (volumeSeries) {
-    next.series = [...renderSeriesList(seriesList), volumeSeries] as SeriesOption[];
+    next.series = [...renderedSeries, volumeSeries] as SeriesOption[];
     if (volumeSource && typeof volumeSource.id === 'string' && volumeSource.id) {
       volumeLinks.push({
         sourceId: volumeSource.id,

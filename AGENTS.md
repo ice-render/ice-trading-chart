@@ -1570,3 +1570,21 @@ npm run verify:full  # 再加 e2e（改了示例页 / 渲染必跑）
 - `buildPctSlider` 的 DOM 仍是 `.track` + `.tick[data-pct]`（0/25/50/75/100），百分比文字由 CSS `::after { content: attr(data-pct) '%' }` 生成；交互（点击 / 拖拽吸附）逻辑未改。
 - 初始委托价在 `bindOrderForm` 末尾预填为最新价（避免空输入框像坏了）；e2e 仍通过 `#o-price` fill 覆盖。
 - workbench `#png-preview` 初始 `display:none`，`exportPng()` 设置 src 后再显示。
+
+## 指标控制器缓存与覆盖率门禁（2026-12-21）
+
+- **指标控制器缓存**（`src/indicators/controller.ts`）：`prepareSource()` 用「行对象引用数组 + 轻量字段校验
+  （累加和 + 8 行 x 采样）」给数据快照分配 key；`inputCache`/`builtCache` 按该 key 复用
+  `buildIndicatorInput` 与各实例输出。**任何实例 / 参数 / 显隐变更都必须走 `notify()`**（它会
+  `invalidateCaches()`），否则缓存会返回旧输出；`destroy()` 也清。缓存只能缓存**派生结果**，
+  不要把颜色 / palette 等样式算进输出缓存（颜色在 `seriesFor` 里每次现取，换主题/涨跌配色不需要失效）。
+  指纹不依赖 `getCandles()` 返回同一数组（terminal 的 `indicatorSource` 每次 `poolSlice` 新切片）；
+  数据原地改行字段靠校验和识别、行替换/增删靠引用数组识别。
+- **`seriesFor` 直接消费 `input.x`**，不要再在每条线里调 `seriesData(candles, ...)`（它会再跑一遍
+  `xSeries` 的全量 map，BOLL 三条线就是 3 遍）。
+- **`buildTradingOption` 的 `renderSeriesList` 只许调一次**（有自动量柱时的旧写法调了两次，
+  Heikin Ashi 会把数据转换两遍）。
+- **覆盖率门禁**：`jest.config.js` 的 `coverageThreshold` 只许上调（当前 87 / 72 / 93 / 92）；`verify`
+  带 `--coverage`。新增代码若拉低分支覆盖，优先补测试而不是降门槛。
+- **打包**：`package.json` 有 `exports` map（import → ESM / require → CJS），消费方默认 `mainFields`
+  才能命中 ESM 摇树；`browser` 字段仍是 UMD（示例页 / CDN 用）。

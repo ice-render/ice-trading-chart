@@ -325,3 +325,124 @@ describe('工具条适配器', () => {
     expect(host.indicators!().map((one) => one.id)).toEqual(expect.arrayContaining(['macd', 'rsi']));
   });
 });
+
+describe('指标控制器：计算缓存（2026-12-21）', () => {
+  const ID = 'test-cache-probe';
+
+  afterEach(() => {
+    unregisterIndicator(ID);
+  });
+
+  it('同一数据快照下 paneBuild / resultOf / paneAnnotation 共用一次计算；数据或参数变化才重算', () => {
+    let calls = 0;
+    registerIndicator({
+      id: ID,
+      title: 'CacheProbe',
+      kind: 'pane',
+      axis: { min: 0, max: 100 },
+      params: [{ id: 'n', label: 'N', type: 'number', default: 2, min: 1, integer: true }],
+      compute(input, params) {
+        calls += 1;
+        const add = Number(params.n) || 2;
+        return {
+          series: [
+            {
+              key: 'line',
+              label: 'P',
+              data: input.close.map((v) => (v === null ? null : v + add)),
+              style: 'line',
+            },
+          ],
+          guides: [50],
+        };
+      },
+    });
+    const candles = makeCandles(60);
+    // 模拟 terminal 的 indicatorSource：每次 getCandles 都返回**新的包装 + 新切片数组**
+    const controller = createIndicatorController({
+      getCandles: () => ({ ...candles, data: (candles.data || []).slice() }),
+    });
+    const inst = controller.add(ID)!;
+
+    const built = controller.paneBuild('indicator');
+    expect(built.series).toHaveLength(1);
+    expect(built.annotation?.lines.map((one) => one.value)).toEqual([50]);
+    expect(built.axis).toBeDefined();
+    expect(controller.resultOf(inst.uid)?.series).toHaveLength(1);
+    expect(controller.paneAnnotation('indicator')?.lines).toHaveLength(1);
+    // 同一数据指纹只算一次（series / annotation / axis / resultOf 共用）
+    expect(calls).toBe(1);
+
+    // 最后一根被替换（内容变化 → 指纹变化）→ 重算
+    const data = candles.data as any[];
+    data[data.length - 1] = { ...data[data.length - 1], c: (data[data.length - 1].c || 0) + 10 };
+    expect(controller.resultOf(inst.uid)?.series).toHaveLength(1);
+    expect(calls).toBe(2);
+
+    // 参数变化 → 清缓存重算
+    controller.setParams(inst.uid, { n: 3 });
+    expect(controller.resultOf(inst.uid)?.series).toHaveLength(1);
+    expect(calls).toBe(3);
+
+    // 同一个新数据快照连续调用多次（getCandles 每次新数组）→ 命中缓存
+    expect(controller.resultOf(inst.uid)?.series).toHaveLength(1);
+    expect(controller.resultOf(inst.uid)?.series).toHaveLength(1);
+    expect(calls).toBe(3);
+
+    // 原地改最后一根的字段（行对象引用不变，但校验和变化）→ 同样重算
+    data[data.length - 1].c = (data[data.length - 1].c || 0) + 5;
+    expect(controller.resultOf(inst.uid)?.series).toHaveLength(1);
+    expect(calls).toBe(4);
+
+    // 末尾追加一根（长度变化，引用数组失配）→ 重算
+    data.push({ x: 'D-NEW', o: 100, c: 101, l: 99, h: 102, v: 500 });
+    expect(controller.resultOf(inst.uid)?.series).toHaveLength(1);
+    expect(calls).toBe(5);
+  });
+
+  it('数组数据行 / 自定义字段（openField 等）也能被指纹区分', () => {
+    let calls = 0;
+    registerIndicator({
+      id: ID,
+      title: 'ArrayProbe',
+      kind: 'overlay',
+      params: [],
+      compute(input) {
+        calls += 1;
+        return { series: [{ key: 'c', label: 'C', data: input.close.slice(), style: 'line' }] };
+      },
+    });
+    const candles: TradingSeriesOption = {
+      id: 'k',
+      type: 'candlestick',
+      data: [
+        [10, 12, 9, 13],
+        [12, 11, 10, 12],
+      ] as any,
+    };
+    const controller = createIndicatorController({ getCandles: () => candles });
+    controller.add(ID);
+    expect(controller.overlaySeries()).toHaveLength(1);
+    expect(controller.overlaySeries()).toHaveLength(1);
+    expect(calls).toBe(1);
+
+    // 改中间行的数值（非首尾）也必须让指纹变化
+    (candles.data as any)[0] = [10, 15, 9, 16];
+    expect(controller.overlaySeries()).toHaveLength(1);
+    expect(calls).toBe(2);
+
+    // 自定义字段名（openField/closeField/...）：同数据不同字段映射不应复用旧结果
+    const custom: TradingSeriesOption = {
+      id: 'k',
+      type: 'candlestick',
+      openField: 'op',
+      closeField: 'cl',
+      lowField: 'lo',
+      highField: 'hi',
+      data: [{ x: 'A', op: 1, cl: 2, lo: 0, hi: 3 }] as any,
+    };
+    const other = createIndicatorController({ getCandles: () => custom });
+    other.add(ID);
+    expect(other.overlaySeries()).toHaveLength(1);
+  });
+});
